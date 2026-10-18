@@ -1,0 +1,45 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+.coverage
+htmlcov/
+coverage.xml
+
+# Native build output
+native/cpp/build/
+src/dft/native/*.so
+src/dft/native/*.dll
+src/dft/native/*.dylib
+
+# DFT runtime data - NEVER commit real investigations or evidence
+dft_data/
+*.dftdb
+*.sqlite3
+cases/
+case_exports/
+*.dftcase
+/reports/
+.env
+*.key
+secrets.*
+
+# Evidence-like files outside sample_data
+*.E01
+*.e01
+*.mem
+*.vmem
+*.raw
+*.dd
+!sample_data/**
+
+# Editors / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
