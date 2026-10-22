@@ -121,4 +121,4 @@ def run_module_in_child(module_name: str, target: str, options: dict, work_dir: 
     mod = reg.get(module_name)
     from dft.plugins.base import AnalysisContext
     ctx = AnalysisContext(target, options, work_dir, evidence, progress, None, settings)
-    return mod.run(ctx).finish().to_dict()
+    return mod.execute(ctx).to_dict()

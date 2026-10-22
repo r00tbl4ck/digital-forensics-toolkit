@@ -181,10 +181,11 @@ class CaseManager:
                     parts = name.split("/")
                     target = safe_join(cdir / "evidence", *parts[1:])
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    with zf.open(name) as s, open(target, "wb") as d:
-                        while ch := s.read(1 << 20):
-                            d.write(ch)
-                    make_readonly(target)
+                    if not target.exists():      # an existing copy is never overwritten; it is hash-checked below
+                        with zf.open(name) as s, open(target, "wb") as d:
+                            while ch := s.read(1 << 20):
+                                d.write(ch)
+                        make_readonly(target)
                     ev_paths[parts[1]] = target
         id_maps: dict[str, dict] = {"analyses": {}, "iocs": {}}
         with self.db.tx() as c:

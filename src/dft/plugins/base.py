@@ -131,6 +131,34 @@ class ForensicModule:
     def default_options(self) -> dict:
         return {o.name: o.default for o in self.options}
 
+    def execute(self, ctx: AnalysisContext) -> ModuleResult:
+        """Run the module, converting parser failures into an honest error result.
+
+        Cancellation propagates. Any other exception (malformed or hostile input,
+        missing optional tool, bug) yields ``status='error'`` with the exception
+        recorded - never partial results presented as complete.
+        """
+        from dft.core.errors import AnalysisCancelled
+        try:
+            return self.run(ctx).finish()
+        except AnalysisCancelled:
+            raise
+        except MemoryError:
+            r = self.new_result(ctx)
+            r.status = "error"
+            r.errors.append("MemoryError: input exceeded the memory available to the parser")
+            return r.finish()
+        except Exception as exc:
+            import traceback
+            r = self.new_result(ctx)
+            r.status = "error"
+            r.errors.append(f"{type(exc).__name__}: {exc}")
+            r.warnings.append("parser traceback: " + "".join(traceback.format_exception(exc))[-3000:])
+            r.add_finding("Analysis failed", f"{self.name} could not process this input: {type(exc).__name__}: {exc}. "
+                          "The input may be malformed, truncated, encrypted or of an unsupported variant. No results were produced.",
+                          "info", "observed")
+            return r.finish()
+
     def new_result(self, ctx: AnalysisContext) -> ModuleResult:
         opts = self.default_options()
         opts.update(ctx.options)

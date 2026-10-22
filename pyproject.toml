@@ -58,7 +58,7 @@ dft-gui = "dft.gui.app:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-dft = ["reporting/templates/*", "data/*", "data/yara/*"]
+dft = ["reporting/templates/*", "data/*", "data/yara/*", "native/*.so", "native/*.dll", "native/*.dylib"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -95,7 +95,7 @@ class AnalysisService:
                 result.tool_versions["sandbox"] = "subprocess+rlimits+no-network"
             else:
                 ctx = AnalysisContext(target, options, work, evidence, progress, cancelled, settings)
-                result = mod.run(ctx).finish()
+                result = mod.execute(ctx)
         except AnalysisCancelled:
             self._fail(aid, "cancelled", "cancelled by user", case_id, evidence_id)
             raise

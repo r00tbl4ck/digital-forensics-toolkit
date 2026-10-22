@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="DFT logo">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1e3a8a"/>
+      <stop offset="1" stop-color="#3b82f6"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="48" fill="#0f141b"/>
+  <path d="M128 30 L212 62 V124 C212 176 176 210 128 228 C80 210 44 176 44 124 V62 Z" fill="url(#g)"/>
+  <circle cx="118" cy="116" r="40" fill="none" stroke="#e2e8f0" stroke-width="14"/>
+  <line x1="147" y1="145" x2="182" y2="180" stroke="#e2e8f0" stroke-width="16" stroke-linecap="round"/>
+  <g fill="#93c5fd" font-family="monospace" font-size="15" font-weight="700">
+    <text x="96" y="111">01</text><text x="112" y="129">10</text>
+  </g>
+</svg>

@@ -134,7 +134,7 @@ def cmd_evidence(a):
             r = em.verify(t, progress=_progress(a.quiet))
             bad += not r["ok"]
             print(f"{t}: {'PASS' if r['ok'] else 'FAIL'} {r.get('mismatched') or r.get('reason') or ''}")
-        sys.exit(1 if bad else 0)
+        return 1 if bad else 0
     elif a.sub == "custody":
         _print_table(em.custody_chain(a.evidence), ["timestamp", "action", "actor", "details"], 90)
     elif a.sub == "transfer":
@@ -175,7 +175,7 @@ def cmd_quick(a):
     import tempfile
     mod = get_registry().get(a.module)
     with tempfile.TemporaryDirectory(prefix="dft-quick-") as wd:
-        r = mod.run(AnalysisContext(a.path, _opts(a.opt), wd, progress=_progress(a.quiet))).finish()
+        r = mod.execute(AnalysisContext(a.path, _opts(a.opt), wd, progress=_progress(a.quiet)))
         if a.json:
             print(json.dumps(r.to_dict(), indent=2, default=str))
             return
@@ -233,7 +233,8 @@ def cmd_ioc(a):
         st = settings(db)
         provs = [p for p in (a.provider or E.configured(st)) if p in E.configured(st)]
         if not provs:
-            raise SystemExit("no threat-intelligence provider has an API key configured (dft settings set ti_virustotal_api_key ...)")
+            print("no threat-intelligence provider has an API key configured (dft settings set ti_virustotal_api_key ...)", file=sys.stderr)
+            return 2
         iocs = im.list(a.case, a.type)
         plan = E.plan(iocs, provs)[: a.limit]
         if not plan:
@@ -284,7 +285,7 @@ def cmd_workflow(a):
         s = run_workflow(db, a.case, defn, a.evidence, progress=_progress(a.quiet), name=a.name or a.file)
         _print_table(s["steps"], ["step", "action", "target", "module", "status", "detail"], 70)
         print(f"{s['ok']} ok, {s['failed']} failed in {s['seconds']}s")
-        sys.exit(1 if s["failed"] else 0)
+        return 1 if s["failed"] else 0
 
 
 def cmd_hash(a):
@@ -316,7 +317,7 @@ def cmd_db(a):
         r = db.integrity_check()
         print(json.dumps({k: v for k, v in r.items() if k not in ("audit_chain", "custody_chain")} |
                          {"audit_chain_ok": r["audit_chain"]["ok"], "custody_chain_ok": r["custody_chain"]["ok"]}, indent=2))
-        sys.exit(0 if r["ok"] else 1)
+        return 0 if r["ok"] else 1
 
 
 def cmd_settings(a):

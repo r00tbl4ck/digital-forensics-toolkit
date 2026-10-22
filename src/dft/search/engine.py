@@ -62,7 +62,8 @@ class SearchEngine:
         try:
             res = [dict(r) for r in self.db.q(sql, p)]
         except Exception as exc:  # malformed FTS syntax -> fall back to a phrase query
-            if "fts5" in str(exc).lower() or "syntax" in str(exc).lower():
+            import sqlite3
+            if isinstance(exc, sqlite3.OperationalError):
                 p[0] = '"' + query.replace('"', '""') + '"'
                 res = [dict(r) for r in self.db.q(sql, p)]
             else:
