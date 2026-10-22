@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{ r.title }}</title>
+<style>
+:root { --fg:#0f172a; --muted:#475569; --line:#cbd5e1; --bg:#ffffff; --accent:#1e3a8a; }
+* { box-sizing: border-box; }
+body { font-family: "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; color: var(--fg); background: var(--bg); margin: 0; line-height: 1.45; font-size: 14px; }
+main { max-width: 1100px; margin: 0 auto; padding: 32px 40px 80px; }
+header.cover { border-bottom: 4px solid var(--accent); padding-bottom: 18px; margin-bottom: 26px; }
+h1 { font-size: 26px; margin: 0 0 6px; color: var(--accent); }
+h2 { font-size: 19px; margin: 34px 0 10px; padding-bottom: 4px; border-bottom: 1px solid var(--line); color: var(--accent); page-break-after: avoid; }
+h3 { font-size: 15px; margin: 20px 0 8px; }
+.meta { display: grid; grid-template-columns: 200px 1fr; gap: 2px 14px; font-size: 13px; }
+.meta dt { color: var(--muted); } .meta dd { margin: 0; }
+table { border-collapse: collapse; width: 100%; margin: 8px 0 16px; font-size: 12px; }
+th, td { border: 1px solid var(--line); padding: 4px 6px; text-align: left; vertical-align: top; word-break: break-word; }
+th { background: #f1f5f9; }
+code, .mono { font-family: "JetBrains Mono", Consolas, monospace; font-size: 11.5px; word-break: break-all; }
+.sev { display: inline-block; padding: 1px 7px; border-radius: 10px; color: #fff; font-size: 11px; font-weight: 600; text-transform: uppercase; }
+.sev-critical { background:#b91c1c } .sev-high { background:#ea580c } .sev-medium { background:#ca8a04 } .sev-low { background:#2563eb } .sev-info { background:#64748b }
+.finding { border: 1px solid var(--line); border-left: 4px solid #64748b; padding: 8px 12px; margin: 8px 0; border-radius: 4px; page-break-inside: avoid; }
+.finding.critical { border-left-color:#b91c1c } .finding.high { border-left-color:#ea580c } .finding.medium { border-left-color:#ca8a04 } .finding.low { border-left-color:#2563eb }
+.finding .src { color: var(--muted); font-size: 12px; }
+.layer-note { color: var(--muted); font-style: italic; margin: 0 0 8px; }
+.ok { color: #15803d; font-weight: 600; } .bad { color: #b91c1c; font-weight: 600; }
+.charts { display: flex; flex-wrap: wrap; gap: 24px; }
+.conclusions { white-space: pre-wrap; border: 1px solid var(--line); background: #f8fafc; padding: 12px; border-radius: 4px; }
+footer { margin-top: 40px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+img.shot { max-width: 100%; border: 1px solid var(--line); margin: 6px 0; }
+@media print { main { padding: 0; } h2 { page-break-after: avoid; } .finding, tr { page-break-inside: avoid; } }
+</style>
+</head>
+<body><main>
+<header class="cover">
+  <h1>{{ r.title }}</h1>
+  <dl class="meta">
+    <dt>Case ID</dt><dd><code>{{ r.case.id }}</code></dd>
+    <dt>Case name</dt><dd>{{ r.case.name }}</dd>
+    <dt>Investigator</dt><dd>{{ r.author or "-" }}</dd>
+    <dt>Organization</dt><dd>{{ r.case.organization or "-" }}</dd>
+    <dt>Case status</dt><dd>{{ r.case.status }} (priority {{ r.case.priority }})</dd>
+    <dt>Case opened</dt><dd>{{ r.case.created_at }}</dd>
+    <dt>Report generated</dt><dd>{{ generated }} (UTC)</dd>
+    <dt>Generated with</dt><dd>Digital Forensics Toolkit {{ r.tools.DFT }}</dd>
+    <dt>Report filters</dt><dd>minimum severity: {{ r.filters.min_severity }}{% if r.filters.bookmarked_only %}, bookmarked findings only{% endif %}; display timezone: {{ r.filters.display_zone }}</dd>
+  </dl>
+</header>
+
+<h2>Executive summary</h2>
+<p>{{ r.case.description or "No case description recorded." }}</p>
+<p>{{ r.evidence|length }} evidence item(s); {{ r.analyses|length }} analysis run(s);
+{% for k, t in r.layer_titles %}{{ r.layers[k]|length }} {{ t.split('. ',1)[1]|lower }}{% if not loop.last %}, {% endif %}{% endfor %};
+{{ r.iocs|length }} indicators of compromise; {{ r.timeline_total }} timeline events.</p>
+<div class="charts">{{ charts.severity|safe }}{{ charts.modules|safe }}</div>
+
+<h2>Evidence inventory</h2>
+<table><tr><th>ID</th><th>Name</th><th>Type</th><th>Acquisition</th><th>Size (bytes)</th><th>Storage</th><th>Status</th></tr>
+{% for e in r.evidence %}<tr><td><code>{{ e.id }}</code></td><td>{{ e.name }}</td><td>{{ e.evidence_type }}</td>
+<td>{{ e.acquisition_type }}{% if e.acquisition_method %} - {{ e.acquisition_method }}{% endif %}{% if e.acquired_by %}<br>by {{ e.acquired_by }}{% endif %}{% if e.acquired_at %} at {{ e.acquired_at }}{% endif %}</td>
+<td>{{ "{:,}".format(e.size or 0) }}</td><td>{{ e.storage_mode }}</td><td>{{ e.status }}{% if e.last_verified_at %}<br>verified {{ e.last_verified_at }}: {{ e.last_verify_result }}{% endif %}</td></tr>{% endfor %}
+</table>
+<h3>Hash values</h3>
+<table><tr><th>ID</th><th>Algorithm</th><th>Value</th></tr>
+{% for e in r.evidence %}{% for alg in ["md5","sha1","sha256","sha512","blake2b","manifest_sha256"] %}{% if e[alg] %}<tr><td><code>{{ e.id }}</code></td><td>{{ alg|upper }}</td><td class="mono">{{ e[alg] }}</td></tr>{% endif %}{% endfor %}{% endfor %}
+</table>
+
+{% if r.evidence and r.evidence[0].custody %}
+<h2>Chain of custody</h2>
+{% for e in r.evidence %}
+<h3>{{ e.id }} - {{ e.name }} <small>(chain {% if e.custody_verification.ok %}<span class="ok">verified</span>{% else %}<span class="bad">BROKEN</span>{% endif %}, {{ e.custody|length }} entries)</small></h3>
+<table><tr><th>Timestamp (UTC)</th><th>Action</th><th>Actor</th><th>Details</th></tr>
+{% for c in e.custody %}<tr><td>{{ c.timestamp }}</td><td>{{ c.action }}</td><td>{{ c.actor }}</td><td class="mono">{{ c.details[:400] }}</td></tr>{% endfor %}
+</table>{% endfor %}{% endif %}
+
+<h2>Methodology</h2>
+<ol>{% for m in r.methodology %}<li>{{ m }}</li>{% endfor %}</ol>
+<h3>Analysis log</h3>
+<table><tr><th>#</th><th>Module</th><th>Version</th><th>Evidence</th><th>Status</th><th>Started / finished (UTC)</th><th>Options</th></tr>
+{% for a in r.analyses %}<tr><td>{{ a.id }}</td><td>{{ a.module }}</td><td>{{ a.module_version }}</td><td>{{ a.evidence_id or "-" }}</td>
+<td>{{ a.status }}{% if a.error %}<br><small>{{ a.error[:300] }}</small>{% endif %}</td><td>{{ a.started_at }}<br>{{ a.finished_at }}</td><td class="mono">{{ a.options|tojson }}</td></tr>{% endfor %}
+</table>
+<h3>Tools and versions</h3>
+<table><tr><th>Component</th><th>Version</th></tr>{% for k, v in r.tools.items() %}<tr><td>{{ k }}</td><td class="mono">{{ v }}</td></tr>{% endfor %}</table>
+
+<h2>Findings</h2>
+{% for k, t in r.layer_titles %}
+<h3>{{ t }}</h3>
+<p class="layer-note">{{ layer_notes[k] }}</p>
+{% if k == "conclusion" %}<div class="conclusions">{{ r.case.conclusions or "No investigator conclusions have been recorded for this case." }}</div>{% endif %}
+{% for f in r.layers[k] %}
+<div class="finding {{ f.severity }}"><span class="sev sev-{{ f.severity }}">{{ f.severity }}</span> <strong>{{ f.title }}</strong>{% if f.bookmarked %} &#9733;{% endif %}
+<div>{{ f.description }}</div>
+<div class="src">module {{ f.module }} {{ f.module_version or "" }} &middot; evidence {{ f.evidence_id or "-" }} &middot; analysis #{{ f.analysis_id }}</div></div>
+{% else %}{% if k != "conclusion" %}<p>None at the selected severity threshold.</p>{% endif %}{% endfor %}
+{% endfor %}
+
+{% if r.timeline %}
+<h2>Timeline</h2>
+{{ charts.histogram|safe }}
+<p class="layer-note">Showing {{ r.timeline|length }} of {{ r.timeline_total }} events. Display timezone: {{ r.filters.display_zone }}. Original timestamps, precision and timezone notes are preserved.</p>
+<table><tr><th>Time</th><th>Original</th><th>Prec.</th><th>Source</th><th>Event</th><th>Description</th><th>Evidence</th></tr>
+{% for e in r.timeline %}<tr><td class="mono">{{ e.ts_display }}</td><td class="mono">{{ e.ts_original }}</td><td>{{ e.ts_precision }}</td><td>{{ e.source }} / {{ e.artifact }}</td><td>{{ e.event_type }}</td><td>{{ e.description[:300] }}</td><td>{{ e.evidence_id or "" }}</td></tr>{% endfor %}
+</table>{% endif %}
+
+{% if r.iocs %}
+<h2>Indicators of compromise</h2>
+{{ charts.iocs|safe }}
+<table><tr><th>Type</th><th>Value (defanged)</th><th>Sightings</th><th>Evidence</th><th>First seen</th></tr>
+{% for i in r.iocs %}<tr><td>{{ i.ioc_type }}</td><td class="mono">{{ defang(i.ioc_type, i.value) }}</td><td>{{ i.sightings }}</td><td>{{ i.evidence_count }}</td><td>{{ i.first_seen }}</td></tr>{% endfor %}
+</table>{% endif %}
+
+{% if r.screenshots %}<h2>Screenshots and visualizations</h2>
+{% for s in r.screenshots %}<figure><img class="shot" src="{{ s.data }}" alt="{{ s.name }}"><figcaption>{{ s.name }}</figcaption></figure>{% endfor %}{% endif %}
+
+{% if r.notes %}<h2>Investigator notes</h2>
+{% for n in r.notes %}<p><strong>{{ n.created_at }} - {{ n.author }}</strong><br>{{ n.content }}</p>{% endfor %}{% endif %}
+
+<h2>Limitations</h2>
+<ul>{% for l in r.limitations %}<li>{{ l }}</li>{% endfor %}</ul>
+
+<h2>Integrity</h2>
+<p>Case audit log: {{ r.audit.entries }} entries, chain
+{% if r.audit.verification.ok %}<span class="ok">verified</span>{% else %}<span class="bad">BROKEN at entry {{ r.audit.verification.broken_at }}</span>{% endif %}.
+Chain head at generation: <code>{{ r.audit.head }}</code></p>
+<footer>Generated by Digital Forensics Toolkit {{ r.tools.DFT }} on {{ generated }} UTC. The SHA-256 of this report file is recorded in the case database.</footer>
+</main></body></html>

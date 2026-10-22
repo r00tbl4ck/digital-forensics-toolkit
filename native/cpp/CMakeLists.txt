@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.16)
+project(dft_native LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+add_library(dft_native SHARED dft_native.cpp)
+set_target_properties(dft_native PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX "lib")
+if(MSVC)
+  target_compile_options(dft_native PRIVATE /W4 /O2)
+else()
+  target_compile_options(dft_native PRIVATE -Wall -Wextra -O2 -D_FILE_OFFSET_BITS=64)
+endif()
+# Install next to the Python loader: src/dft/native/
+set(DFT_NATIVE_OUT "${CMAKE_CURRENT_SOURCE_DIR}/../../src/dft/native" CACHE PATH "output dir")
+add_custom_command(TARGET dft_native POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:dft_native> ${DFT_NATIVE_OUT}/)
