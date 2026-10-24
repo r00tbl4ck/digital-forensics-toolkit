@@ -1,0 +1,50 @@
+# Limitations
+
+DFT reports what it could and could not do; read the status, warnings and errors of every result. This page lists known limits and what has **not** been verified.
+
+## Not yet tested in a real environment
+
+| Area | State |
+|---|---|
+| **VM sandbox** (dynamic analysis, VM mode) | Readiness checks were run read-only against real libvirt VMs, and they correctly refused VMs on a NAT network with PCI passthrough. The full revert → run → collect → revert cycle is tested only against a `virsh` test double. No sample has yet been run in a real Windows guest by DFT. |
+| **Memory scanner on Windows** | The Windows backend (`ReadProcessMemory`/`VirtualQueryEx` through ctypes) is implemented but untested. The Linux backend is tested. |
+| **Native-process debugger** | Not implemented. The debugger page debugs **inside the emulator** only. A gdb-based native debugger was deferred: the gdb on the development machine was broken (missing `libboost_regex`), so it could not be built and tested. |
+
+## Reverse engineering
+
+- **Disassembler**
+  - Architectures: x86 and x86-64 (PE, ELF, raw).
+  - Function discovery uses entry points, exports, symbols, call targets and prologue scanning. Obfuscated or packed code, jump tables and indirect calls are only partly resolved; the counts of unresolved jumps are shown.
+  - It is not a substitute for IDA or Ghidra's full analysis. Use the Decompiler tab, which runs real Ghidra, for difficult functions.
+- **Decompiler**
+  - Needs a local Ghidra install. The first analysis of a large binary can take minutes; results are cached.
+  - For ELF PIE files, DFT and Ghidra use different image bases. DFT maps between them, but an address can occasionally fail to match a Ghidra function.
+- **Payload extractor**
+  - Finds what is structurally there: resources, overlays, embedded and single-byte-XOR PEs, ZIPs.
+  - It does not unpack custom packers and does not decrypt.
+  - Password-protected archives are listed, and opened only with a password you supply.
+  - Truncated or zero-filled samples are flagged rather than "repaired".
+- **Emulation (Speakeasy)**
+  - Emulates a subset of the Windows API. Many samples stop early on an unsupported API or instruction, on anti-emulation checks, or when they wait for network responses.
+  - Results are then marked *partial* and the stop reason is shown. "No behaviour observed" does not mean "benign".
+  - Example: the WannaCry worm payload stops after a few hundred instructions on an invalid instruction.
+- **VM sandbox**
+  - Evasive malware may detect the VM and stay dormant.
+  - Without Sysmon, file and registry activity is seen only as a before/after difference: deleted temporary files and transient values are missed.
+  - The network is isolated, so command-and-control servers never answer and later stages never download.
+
+## General forensics
+
+- **Encryption and access controls are never bypassed.** BitLocker, LUKS, FileVault, encrypted iOS or Android backups and password-protected documents are reported as encrypted. They are analysed only when the examiner supplies decrypted data.
+- **Volatility 3** needs symbol tables matching the memory image. Automatic symbol downloads are **off** by default (Settings → Memory analysis).
+- **Carving** is signature-based. Fragmented files are recovered incompletely or not at all.
+- **Timestamps:** artefacts with local-time stamps need the source timezone set on the evidence item. Otherwise they are marked as having an unknown timezone, not silently treated as UTC.
+- **Mobile:** works on unencrypted backups and extracted file systems only. DFT does not acquire data from devices.
+- **Threat intelligence** lookups are optional, need your API keys and ask before every query. Results depend on the provider.
+- **The audit chain is tamper-evident, not tamper-proof.** Someone with write access to the database could rebuild it. Reports record the chain head hash to help detect this.
+
+## Not provided
+
+- Live acquisition from running systems, mobile device acquisition, cloud acquisition.
+- Automatic upload of samples to online scanners. This is deliberate.
+- Legal conclusions. Findings of kind *interpretation* or *conclusion* are aids for the examiner, who remains responsible for them.

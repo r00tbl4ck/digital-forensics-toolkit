@@ -36,7 +36,7 @@ class Task(QRunnable):
         return self._cancel.is_set()
 
     def _progress(self, pct, msg=""):
-        self.pct, self.msg = int(pct), str(msg)
+        self.pct, self.msg = (self.pct if pct is None else int(pct)), str(msg)
         self.signals.progress.emit(self.pct, self.msg)
 
     def run(self):

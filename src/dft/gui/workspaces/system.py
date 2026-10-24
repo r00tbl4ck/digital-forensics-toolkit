@@ -245,6 +245,13 @@ class SettingsWorkspace(Workspace):
                             ("sandbox_cpu_seconds", "CPU time limit (s)", "int"), ("max_table_rows", "Max rows per result table", "int")]),
         ("Rules & plugins", [("yara_rule_dirs", "Extra YARA rule folders (one per line)", "list"), ("plugin_dirs", "Extra plugin folders (one per line)", "list")]),
         ("Memory analysis", [("volatility_allow_symbol_download", "Allow Volatility to download symbol tables (contacts Microsoft / remote ISF servers)", "bool")]),
+        ("Reverse engineering", [("ghidra_install_dir", "Ghidra install folder (blank = auto-detect)", "str")]),
+        ("VM sandbox for dynamic analysis (the sample EXECUTES inside this VM; it is reverted after every run)",
+         [("vm_libvirt_uri", "libvirt connection", "str"), ("vm_domain", "VM name", "str"), ("vm_snapshot", "Clean snapshot name", "str"),
+          ("vm_run_seconds", "Run time per sample (s)", "int"), ("vm_run_as_user", "Run as interactive user (blank = SYSTEM)", "str"),
+          ("vm_capture_network", "Capture network traffic in the guest (pktmon)", "bool"),
+          ("vm_collect_sysmon", "Collect Sysmon events (if installed in the guest)", "bool"),
+          ("vm_allow_network", "DANGEROUS: allow runs on a VM whose network is not isolated", "bool")]),
         ("Optional threat intelligence (disabled unless a key is set; every lookup needs your approval)",
          [("ti_virustotal_api_key", "VirusTotal API key", "secret"), ("ti_abuseipdb_api_key", "AbuseIPDB API key", "secret"),
           ("ti_otx_api_key", "AlienVault OTX API key", "secret")]),
@@ -345,6 +352,13 @@ class SettingsWorkspace(Workspace):
                 from dft.core.timeutil import get_zone
                 if get_zone(v) is None:
                     return error(self, f"Unknown timezone {v}")
+            if k == "vm_allow_network" and v and not old.get(k) and not confirm(
+                    self, "Allow non-isolated VM network",
+                    "With this enabled, samples may run on a VM that can reach your LAN or the internet. Worms and ransomware "
+                    "can then spread to other machines and malware can contact real attacker infrastructure.\n\n"
+                    "Enable anyway?"):
+                w.setChecked(False)
+                continue
             if v != old.get(k):
                 self.state.db.set_setting(k, v)
                 changed[k] = "********" if "api_key" in k and v else v

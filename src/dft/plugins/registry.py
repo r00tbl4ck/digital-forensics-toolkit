@@ -25,6 +25,7 @@ BUILTIN_MODULES = [
     "dft.modules.browser_forensics.module",
     "dft.modules.mobile_forensics.module",
     "dft.modules.threat_intelligence.module",
+    "dft.modules.reverse_engineering.module",
 ]
 
 

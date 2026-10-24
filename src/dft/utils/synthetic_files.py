@@ -144,7 +144,7 @@ def make_docx(author="Alice Analyst", last_modified_by="Bob Builder", with_macro
 
 # ----------------------------------------------------------- executables
 def make_pe(imports: dict[str, list[str]] | None = None, packed_names=False, timestamp=0x5F5E1000,
-            extra_strings: bytes = b"") -> bytes:
+            extra_strings: bytes = b"", code_builder=None, data_blob: bytes | None = None) -> bytes:
     """Minimal but valid PE32 (i386) with an import table, .text/.rdata/.data sections."""
     imports = imports or {"KERNEL32.dll": ["VirtualAllocEx", "WriteProcessMemory", "CreateRemoteThread", "GetProcAddress", "LoadLibraryA"],
                           "WININET.dll": ["InternetOpenUrlA", "InternetReadFile"],
@@ -158,6 +158,7 @@ def make_pe(imports: dict[str, list[str]] | None = None, packed_names=False, tim
     desc_off = 0
     pos = (n + 1) * 20
     dll_entries = []
+    iat: dict[str, int] = {}
     for dll, funcs in imports.items():
         ilt_off = pos
         pos += (len(funcs) + 1) * 4
@@ -177,12 +178,16 @@ def make_pe(imports: dict[str, list[str]] | None = None, packed_names=False, tim
         hint_pos += len(dll) + 2
         for j, t in enumerate(thunks):
             struct.pack_into("<I", rdata, ilt_off + j * 4, t)
+            iat[funcs[j]] = 0x400000 + rdata_rva + ilt_off + j * 4
         struct.pack_into("<IIIII", rdata, desc_off + i * 20, rdata_rva + ilt_off, 0, 0, rdata_rva + name_off, rdata_rva + ilt_off)
     rdata_size = (hint_pos + FA - 1) // FA * FA
     rdata = rdata[:rdata_size] if rdata_size <= len(rdata) else rdata + b"\x00" * (rdata_size - len(rdata))
-    text = bytearray(b"\x55\x89\xe5\x31\xc0\x5d\xc3" + b"\x90" * (FA - 7))
+    code = code_builder(iat, 0x400000 + data_rva) if code_builder else b"\x55\x89\xe5\x31\xc0\x5d\xc3"
+    assert len(code) <= 0x1000
+    text = bytearray(code + b"\x90" * ((FA - len(code) % FA) % FA))
     import os as _os
-    data = bytearray(b"http://update-check.example.com/gate.php\x00cmd.exe /c whoami\x00198.51.100.77\x00" + extra_strings)
+    data = bytearray(data_blob if data_blob is not None else
+                     b"http://update-check.example.com/gate.php\x00cmd.exe /c whoami\x00198.51.100.77\x00" + extra_strings)
     if packed_names:
         data += _os.urandom(0x1000)  # high-entropy blob
     data += b"\x00" * ((FA - len(data) % FA) % FA)
@@ -209,6 +214,60 @@ def make_pe(imports: dict[str, list[str]] | None = None, packed_names=False, tim
         raw += sz
     hdr = (headers + sec).ljust(0x400, b"\x00")
     return hdr + bytes(text) + bytes(rdata) + bytes(data)
+
+
+BEHAVIOUR_STRINGS = {
+    "mutex": b"Global\\DFT-Test-Mutex",
+    "file": b"C:\\Users\\Public\\dft_test_note.txt",
+    "runkey": b"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+    "valname": b"DFTTestUpdater",
+    "cmd": b"cmd.exe /c whoami",
+    "agent": b"DFT-test-agent",
+    "url": b"http://beacon.dft-test.example.org/check",
+}
+
+
+def make_behaviour_pe() -> bytes:
+    """Harmless x86 PE whose code calls Windows APIs, for emulator tests.
+
+    Creates a mutex, writes a small text file, sets an HKCU Run value, runs
+    `cmd.exe /c whoami` and requests a URL on an example.org host, then exits.
+    It exists only to exercise the emulator and its behaviour rules.
+    """
+    imports = {"KERNEL32.dll": ["CreateMutexA", "CreateFileA", "WriteFile", "CloseHandle", "WinExec", "ExitProcess"],
+               "ADVAPI32.dll": ["RegCreateKeyA", "RegSetValueExA"],
+               "WININET.dll": ["InternetOpenA", "InternetOpenUrlA"]}
+    blob = bytearray()
+    addr = {}
+    for k, v in BEHAVIOUR_STRINGS.items():
+        addr[k] = len(blob)
+        blob += v + b"\x00"
+    blob += b"\x00" * (-len(blob) % 4)
+    addr["hkey"] = len(blob)
+    blob += b"\x00" * 4
+    addr["written"] = len(blob)
+    blob += b"\x00" * 4
+
+    def build(iat, data_va):
+        A = {k: data_va + v for k, v in addr.items()}
+        c = bytearray()
+        push = lambda v: c.extend(b"\x68" + struct.pack("<I", v & 0xFFFFFFFF))
+        call = lambda f: c.extend(b"\xff\x15" + struct.pack("<I", iat[f]))
+        push(A["mutex"]); push(0); push(0); call("CreateMutexA")
+        push(0); push(0x80); push(2); push(0); push(0); push(0x40000000); push(A["file"]); call("CreateFileA")
+        c.extend(b"\x89\xc6")                                   # mov esi, eax
+        push(0); push(A["written"]); push(len(BEHAVIOUR_STRINGS["cmd"])); push(A["cmd"]); c.extend(b"\x56"); call("WriteFile")
+        c.extend(b"\x56"); call("CloseHandle")
+        push(A["hkey"]); push(A["runkey"]); push(0x80000001); call("RegCreateKeyA")
+        push(len(BEHAVIOUR_STRINGS["file"]) + 1); push(A["file"]); push(1); push(0); push(A["valname"])
+        c.extend(b"\xff\x35" + struct.pack("<I", A["hkey"])); call("RegSetValueExA")
+        push(0); push(A["cmd"]); call("WinExec")
+        push(0); push(0); push(0); push(1); push(A["agent"]); call("InternetOpenA")
+        c.extend(b"\x89\xc7")                                   # mov edi, eax
+        push(0); push(0x84000000); push(0); push(0); push(A["url"]); c.extend(b"\x57"); call("InternetOpenUrlA")
+        push(0); call("ExitProcess")
+        return bytes(c)
+    return make_pe(imports, code_builder=build, data_blob=bytes(blob))
 
 
 # ------------------------------------------------------- windows artifacts

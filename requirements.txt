@@ -23,6 +23,11 @@ python-evtx>=0.7.4
 regipy>=4.0
 lz4>=4.0
 python-magic>=0.4.27
+# Reverse engineering / dynamic analysis (disassembler, emulator, debugger, memory scanner)
+capstone>=5.0
+unicorn>=2.0
+speakeasy-emulator>=2.2
+numpy>=1.24
 # Development
 pytest>=8
 pytest-cov>=5

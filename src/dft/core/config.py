@@ -28,6 +28,16 @@ DEFAULT_SETTINGS = {
     "ti_abuseipdb_api_key": "",
     "ti_otx_api_key": "",
     "theme": "dark",
+    # reverse engineering / dynamic analysis
+    "ghidra_install_dir": "",
+    "vm_libvirt_uri": "qemu:///system",
+    "vm_domain": "",
+    "vm_snapshot": "",
+    "vm_run_seconds": 120,
+    "vm_run_as_user": "",
+    "vm_capture_network": True,
+    "vm_collect_sysmon": True,
+    "vm_allow_network": False,
 }
 
 

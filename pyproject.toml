@@ -46,6 +46,7 @@ full = [
   "lz4>=4.0",
   "python-magic>=0.4.27",
 ]
+re = ["capstone>=5.0", "unicorn>=2.0", "speakeasy-emulator>=2.2", "numpy>=1.24"]
 dev = ["pytest>=8", "pytest-cov>=5", "pytest-qt>=4.4"]
 
 [project.scripts]
@@ -58,7 +59,7 @@ dft-gui = "dft.gui.app:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-dft = ["reporting/templates/*", "data/*", "data/yara/*", "native/*.so", "native/*.dll", "native/*.dylib"]
+dft = ["reporting/templates/*", "data/*", "data/yara/*", "re/ghidra_scripts/*.java", "re/guest/*.ps1", "native/*.so", "native/*.dll", "native/*.dylib"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

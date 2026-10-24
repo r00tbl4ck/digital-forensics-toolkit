@@ -19,13 +19,14 @@ NAV = [
     ("INVESTIGATION", ["Dashboard", "Investigations", "Evidence", "Timeline", "IOC manager", "Search", "Reports"]),
     ("ANALYSIS", ["File system", "Disk", "Memory", "Malware", "Network", "Images", "Documents", "Windows", "Linux", "Browser",
                   "Mobile", "Threat intel", "Hex viewer"]),
+    ("REVERSE ENGINEERING", ["Disassembler", "Dynamic analysis", "Debugger", "Memory scanner"]),
     ("SYSTEM", ["Batch processing", "Plugin manager", "Settings", "Activity log"]),
 ]
 MODULE_PAGES = {
     "File system": ("file", "Identification, metadata, hidden/deleted indicators, entropy, duplicates, carving, binary compare"),
     "Disk": ("disk", "Raw/split/E01 images, MBR/GPT, file systems, deleted files, unallocated space, slack, carving"),
     "Memory": ("memory", "Volatility 3 analysis of memory images (results are never simulated)"),
-    "Malware": ("malware", "Static analysis only - samples are never executed and never uploaded"),
+    "Malware": ("malware", "Static triage, YARA, reverse engineering and dynamic analysis modules - samples are never uploaded"),
     "Network": ("network", "PCAP/PCAPNG: protocols, conversations, DNS/HTTP/TLS, detections, visualizations"),
     "Images": ("image", "EXIF/GPS, perceptual hashes, comparison, thumbnails, error level analysis"),
     "Documents": ("document", "PDF/Office/ODF/RTF metadata, embedded objects, links, hidden content, revisions"),
@@ -139,11 +140,14 @@ class MainWindow(QMainWindow):
         from dft.gui.workspaces.investigation import (ActivityWorkspace, IOCWorkspace, ReportsWorkspace, SearchWorkspace,
                                                       TimelineWorkspace)
         from dft.gui.workspaces.modules import MemoryWorkspace, ModuleWorkspace, NetworkWorkspace
+        from dft.gui.workspaces.reverse import (DebuggerWorkspace, DisassemblerWorkspace, DynamicWorkspace,
+                                                MemoryScannerWorkspace)
         from dft.gui.workspaces.system import BatchWorkspace, PluginsWorkspace, SettingsWorkspace
         fixed = {"Dashboard": Dashboard, "Investigations": Investigations, "Evidence": EvidenceWorkspace, "Timeline": TimelineWorkspace,
                  "IOC manager": IOCWorkspace, "Search": SearchWorkspace, "Reports": ReportsWorkspace, "Hex viewer": HexWorkspace,
                  "Batch processing": BatchWorkspace, "Plugin manager": PluginsWorkspace, "Settings": SettingsWorkspace,
-                 "Activity log": ActivityWorkspace}
+                 "Activity log": ActivityWorkspace, "Disassembler": DisassemblerWorkspace, "Dynamic analysis": DynamicWorkspace,
+                 "Debugger": DebuggerWorkspace, "Memory scanner": MemoryScannerWorkspace}
         for _, items in NAV:
             for name in items:
                 if name in fixed:

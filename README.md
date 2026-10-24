@@ -1,0 +1,120 @@
+# DFT – Digital Forensics Toolkit
+
+DFT is a desktop forensic workstation for Linux, written in Python with a PySide6 GUI and an optional C++ helper library. It covers:
+
+- **Investigations:** cases, evidence intake with hashes and chain of custody, a tamper-evident audit log, a unified timeline, IOCs, search and reports.
+- **Analysis modules:** files, disks, memory (Volatility 3), Windows and Linux artefacts, browsers, mobile backups, documents, images and network captures.
+- **Malware triage and reverse engineering:**
+  - disassembler with control-flow graphs and cross-references
+  - Ghidra decompilation
+  - extraction of embedded payloads
+  - dynamic analysis, either emulated or in a VM sandbox
+  - an emulated debugger
+  - a Cheat-Engine-style memory scanner
+
+> **Read [docs/LIMITATIONS.md](docs/LIMITATIONS.md)** before relying on any result.
+> DFT is a tool to support an examiner, not a substitute for one.
+
+## Install
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -e ".[full,re,dev]"   # drop extras you don't need
+./scripts/build_native.sh                   # optional C++ acceleration (needs cmake + a C++17 compiler)
+```
+
+Each optional engine is detected at run time. A module whose dependency is missing reports itself as unavailable; it never returns invented results.
+
+Use `dft info` to see which engines are available.
+
+| Feature | Needs |
+|---|---|
+| Disk images | `pytsk3`, plus `libewf-python` for E01 |
+| Memory | `volatility3` |
+| YARA | `yara-python` |
+| Disassembler / extractor | `capstone`, `pefile`, `pyelftools` |
+| Emulation / debugger | `speakeasy-emulator`, `unicorn` |
+| Memory scanner | `numpy` |
+| Decompiler | [Ghidra](https://ghidra-sre.org) 11+ with a JDK. Auto-detected in `/opt/ghidra`, or set its folder in Settings. |
+| VM sandbox | libvirt/`virsh` and a prepared Windows VM. See [docs/SANDBOX.md](docs/SANDBOX.md). |
+
+## Run
+
+```bash
+.venv/bin/dft-gui                 # desktop workstation
+.venv/bin/dft demo                # build a fully analysed demo case from synthetic data
+.venv/bin/dft --help              # CLI: case, evidence, analyze, quick, timeline, ioc, search, report, workflow, ...
+```
+
+Typical CLI session:
+
+```bash
+dft case create "Laptop seizure 42" --investigator "A. Examiner"
+dft evidence add CASE-... /mnt/evidence/disk.E01 --type disk_image
+dft analyze CASE-... CASE-...-EV001 disk.filesystem
+dft report CASE-... --format pdf --out report.pdf
+dft quick re.static ./sample.exe          # ad-hoc: nothing is stored
+```
+
+## Reverse engineering in the GUI
+
+These pages are in the **REVERSE ENGINEERING** section of the sidebar.
+
+### Disassembler
+- **Panes:** functions, imports, strings and the payload tree on the left; disassembly, graph, decompiler and hex in the middle; cross-references on the right.
+- **Navigation:** double-click an operand to follow it, use the address box (or a function name) to jump, and **Back** to return.
+- **Decompile:** runs Ghidra headless on the current function. The first run analyses the whole program and caches the project per SHA-256, so later runs are quick.
+- **Save analysis to case:** stores the results through the `re.static` module, so findings, payloads and IOCs are recorded with the case.
+
+### Dynamic analysis
+Pick the mode for each run:
+- **Emulation** (safe default): the Speakeasy emulator interprets the code against a simulated Windows. Nothing runs on your machine. Some samples stop early when they use APIs or instructions the emulator lacks; DFT reports where and why.
+- **VM sandbox:** the sample really executes inside a disposable libvirt Windows VM.
+  - DFT refuses to run when the VM's network is not isolated, or when it has shared folders or PCI passthrough.
+  - The VM is reverted to its clean snapshot before and after every run.
+  - Setup is in [docs/SANDBOX.md](docs/SANDBOX.md).
+
+### Debugger (emulated)
+- Controls: start, step into (F7), step over (F8), continue (F9), run to an address (F4).
+- Breakpoints can be set on an address or an API name, such as `CreateFileW`.
+- Registers are editable, and you can view and patch memory or browse the memory map and the API-call log.
+- Patches change emulator memory only. The file on disk is never modified.
+
+### Memory scanner
+Cheat-Engine-style scanning of a live process you own.
+- **Value types:** integers, floats, strings and bytes.
+- **First scan:** exact, between, bigger, smaller or unknown.
+- **Next scan:** changed, unchanged, increased, decreased, increased by, decreased by.
+- **Address list:** edit values and freeze them.
+
+On Linux with `kernel.yama.ptrace_scope=1` (the default on most distributions), DFT can only read processes that it started itself. Use **Start program…** for those.
+
+**Never start malware with Start program.** It runs natively on your machine.
+
+## Safety rules built into DFT
+
+- **Evidence is never modified.** It is copied or referenced read-only, hashed on intake and re-verified.
+- **No automatic uploads.** Threat-intelligence lookups are disabled until you add an API key, and each lookup asks for your approval.
+- **Samples are never run on the host.** Dynamic analysis runs only through the emulator or an isolation-checked VM, and only when you start it.
+- **Parsers run in a resource-limited sandbox process** with network sockets blocked. A failing parser produces an honest error result.
+- **Every action is written to a hash-chained audit log.**
+
+## Documentation
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) – how the pieces fit together
+- [docs/PLUGIN_DEVELOPMENT.md](docs/PLUGIN_DEVELOPMENT.md) – writing your own module
+- [docs/SANDBOX.md](docs/SANDBOX.md) – preparing a VM for dynamic analysis
+- [docs/LIMITATIONS.md](docs/LIMITATIONS.md) – what DFT does not do, and what is untested
+- [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) – development, tests, and what must never be committed
+
+## Tests
+
+```bash
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest
+```
+
+All test data is synthetic and generated at run time (`dft samples <dir>` or `scripts/generate_sample_data.py`). No real evidence or malware is part of the repository.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
