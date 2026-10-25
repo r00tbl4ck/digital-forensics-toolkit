@@ -35,7 +35,8 @@ from dft.core.safety import make_readonly
 
 GUEST_DIR = "C:\\dft"
 COLLECTOR = Path(__file__).parent / "guest" / "collect_state.ps1"
-CHUNK = 768 * 1024
+CHUNK = 768 * 1024          # guest-file-read size (the reply comes back on stdout, no size limit)
+WRITE_CHUNK = 64 * 1024     # guest-file-write: the base64 travels as ONE virsh argument, and Linux caps one argument at 128 KiB
 
 
 class SandboxError(RuntimeError):
@@ -224,8 +225,8 @@ class Guest:
     def write(self, guest_path: str, data: bytes) -> None:
         h = self.v.agent("guest-file-open", {"path": guest_path, "mode": "wb"})
         try:
-            for i in range(0, len(data), CHUNK):
-                self.v.agent("guest-file-write", {"handle": h, "buf-b64": base64.b64encode(data[i:i + CHUNK]).decode()})
+            for i in range(0, len(data), WRITE_CHUNK):
+                self.v.agent("guest-file-write", {"handle": h, "buf-b64": base64.b64encode(data[i:i + WRITE_CHUNK]).decode()})
         finally:
             self.v.agent("guest-file-close", {"handle": h})
 
@@ -270,6 +271,10 @@ def run(sample: str | Path, workdir: str | Path, cfg: VMConfig, args: str = "", 
         v("snapshot-revert", cfg.domain, cfg.snapshot, "--running", "--force", timeout=300)
         step(8, "waiting for the guest agent")
         g.wait_agent(cfg.boot_timeout, cancelled)
+        try:            # a reverted snapshot resumes with the clock of the moment it was taken
+            v.agent("guest-set-time", {"time": time.time_ns()}, timeout=30)
+        except SandboxError as exc:
+            result["errors"].append(f"guest clock not synchronised (event times may be off): {exc}")
         g.ps(f"New-Item -ItemType Directory -Force -Path '{GUEST_DIR}' | Out-Null", 60, cancelled)
         step(12, "copying sample and collector into the guest")
         g.write(gsample, sample.read_bytes())
@@ -319,8 +324,9 @@ def run(sample: str | Path, workdir: str | Path, cfg: VMConfig, args: str = "", 
                     result["errors"].append(f"{nm} not collected: {exc}")
         before = _load_state(out / "before.json")
         after = _load_state(out / "after.json")
-        diff_events = diff_states(before, after, gsample)
+        diff_events = classify_noise(diff_states(before, after, gsample))
         sysmon_events, sysmon_note = parse_sysmon(out / "sysmon.xml", gsample)
+        classify_noise(sysmon_events)
         if sysmon_note:
             result["errors"].append(sysmon_note)
         dropped = []
@@ -371,6 +377,31 @@ def _ev(seq, category, event, target, value="", **details):
     return {"seq": seq, "run": 0, "time": details.pop("time", None), "tick": None, "pid": details.pop("pid", None), "tid": None,
             "pc": None, "category": category, "event": event, "api": None, "target": target or "", "value": str(value or ""),
             "details": details}
+
+
+# DFT's own tooling inside the guest: never reported as sample behaviour
+INFRA = re.compile(r"gspawn-win64-helper|qemu-ga|\\dft\\collect\.ps1|\bpktmon\b|wevtutil", re.I)
+# Windows background activity that changes during any run; still listed, as category 'other', but no IOCs or copies
+BACKGROUND_FILES = re.compile(r"\\Microsoft\.Windows\.Search_[^\\]+\\|\\Microsoft\\EdgeUpdate\\Log\\|\\Windows\\Logs\\|"
+                              r"\\SoftwareDistribution\\|\\ServiceProfiles\\|\\Windows Defender\\|"
+                              r"\\Microsoft\\Windows\\(Explorer|Caches|Notifications|ActionCenterCache)\\|"
+                              r"\\System32\\(LogFiles|wdi|sru)\\|\.etl$", re.I)
+BACKGROUND_PROCS = re.compile(r"\\(MicrosoftEdgeUpdate|SearchProtocolHost|SearchFilterHost|SearchIndexer|WmiPrvSE|TiWorker|"
+                              r"TrustedInstaller|backgroundTaskHost|RuntimeBroker|sppsvc|taskhostw|MpCmdRun|MsMpEng|"
+                              r"CompatTelRunner|smartscreen|dllhost|audiodg|WUDFHost)\.exe", re.I)
+
+
+def classify_noise(events: list[dict]) -> list[dict]:
+    """Re-label DFT tooling and Windows background activity as category 'other' (kept, but not counted as behaviour)."""
+    for e in events:
+        tgt = str(e.get("target") or "") + " " + str((e.get("details") or {}).get("image") or "")
+        if INFRA.search(tgt):
+            e["category"], e["event"] = "other", "dft_tooling:" + e["event"]
+        elif e["category"] == "file" and BACKGROUND_FILES.search(tgt):
+            e["category"], e["event"] = "other", "background:" + e["event"]
+        elif e["category"] == "process" and BACKGROUND_PROCS.search(tgt):
+            e["category"], e["event"] = "other", "background:" + e["event"]
+    return events
 
 
 def diff_states(before: dict, after: dict, sample_path: str = "") -> list[dict]:
@@ -459,13 +490,21 @@ def parse_sysmon(path: Path, sample_guest_path: str) -> tuple[list[dict], str]:
         if eid == 1 and (d.get("Image", "").lower() == sample or d.get("ParentProcessGuid") in tree
                          or sample.rsplit("\\", 1)[-1] in d.get("CommandLine", "").lower()):
             tree.add(d.get("ProcessGuid"))
+    # Sysmon logs some events (notably DNS, ID 22) with an all-zero ProcessGuid when the process has
+    # already exited; those are matched by process id against the processes of the tree instead.
+    tree_pids = {d.get("ProcessId") for eid, _, d in recs if eid == 1 and d.get("ProcessGuid") in tree}
+    zero_guid = "{00000000-0000-0000-0000-000000000000}"
     out = []
     n = 10000
     for eid, ts, d in recs:
         if eid not in SYSMON:
             continue
-        if d.get("ProcessGuid") not in tree and d.get("SourceProcessGuid") not in tree and d.get("Image", "").lower() != sample:
+        orphan = d.get("ProcessGuid") in ("", None, zero_guid) and d.get("ProcessId") in tree_pids
+        if d.get("ProcessGuid") not in tree and d.get("SourceProcessGuid") not in tree and d.get("Image", "").lower() != sample \
+                and not orphan:
             continue
+        if orphan and d.get("Image", "").startswith("<"):
+            d = {**d, "Image": "(process exited; matched by process id)"}
         cat, ev = SYSMON[eid]
         if eid == 1:
             tgt, val = d.get("CommandLine") or d.get("Image"), d.get("ProcessId")

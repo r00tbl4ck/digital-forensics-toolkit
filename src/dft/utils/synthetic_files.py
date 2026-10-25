@@ -149,7 +149,7 @@ def make_pe(imports: dict[str, list[str]] | None = None, packed_names=False, tim
     imports = imports or {"KERNEL32.dll": ["VirtualAllocEx", "WriteProcessMemory", "CreateRemoteThread", "GetProcAddress", "LoadLibraryA"],
                           "WININET.dll": ["InternetOpenUrlA", "InternetReadFile"],
                           "ADVAPI32.dll": ["RegSetValueExA", "CryptEncrypt"]}
-    FA = SA = 0x200
+    FA, SA = 0x200, 0x1000           # Windows' loader requires RVAs aligned to SectionAlignment
     names = [b"UPX0", b"UPX1", b".rsrc"] if packed_names else [b".text", b".rdata", b".data"]
     text_rva, rdata_rva, data_rva = 0x1000, 0x2000, 0x3000
     # build import directory in .rdata
@@ -196,12 +196,12 @@ def make_pe(imports: dict[str, list[str]] | None = None, packed_names=False, tim
     struct.pack_into("<I", dos, 0x3C, 0x80)
     msg = b"This program cannot be run in DOS mode.\r\n$"
     dos[0x40:0x40 + len(msg)] = msg
-    coff = struct.pack("<4sHHIIIHH", b"PE\x00\x00", 0x14C, 3, timestamp, 0, 0, 0xE0, 0x0102)
+    coff = struct.pack("<4sHHIIIHH", b"PE\x00\x00", 0x14C, 3, timestamp, 0, 0, 0xE0, 0x0103)  # relocs stripped: fixed base
     sizes = [len(text), len(rdata), len(data)]
     image_size = data_rva + ((len(data) + SA - 1) // SA) * SA
     opt = bytearray(0xE0)
     struct.pack_into("<HBBIIIIIIIIIHHHHHHIIIIHHIIIIII", opt, 0, 0x10B, 14, 0, sizes[0], sizes[1] + sizes[2], 0, text_rva, text_rva,
-                     rdata_rva, 0x400000, SA, FA, 6, 0, 0, 0, 6, 0, 0, image_size, 0x400, 0, 2, 0x8140, 0x100000, 0x1000, 0x100000, 0x1000, 0, 16)
+                     rdata_rva, 0x400000, SA, FA, 6, 0, 0, 0, 6, 0, 0, image_size, 0x400, 0, 2, 0x8100, 0x100000, 0x1000, 0x100000, 0x1000, 0, 16)
     struct.pack_into("<II", opt, 96 + 8, rdata_rva, (n + 1) * 20)  # import directory
     headers = bytes(dos) + coff + bytes(opt)
     sec = b""

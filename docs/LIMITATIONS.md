@@ -6,7 +6,7 @@ DFT reports what it could and could not do; read the status, warnings and errors
 
 | Area | State |
 |---|---|
-| **VM sandbox** (dynamic analysis, VM mode) | Readiness checks were run read-only against real libvirt VMs, and they correctly refused VMs on a NAT network with PCI passthrough. The full revert → run → collect → revert cycle is tested only against a `virsh` test double. No sample has yet been run in a real Windows guest by DFT. |
+| **VM sandbox** (dynamic analysis, VM mode) | Tested end to end on a real Windows 10 Pro 22H2 guest (libvirt/KVM, Sysmon, isolated network) with DFT's harmless test program only: process tree, registry persistence, dropped file and DNS lookup were all captured, and the VM was reverted every time. It has **not** yet been exercised with real malware, with DLL samples, or with *run as interactive user*. Automated tests use a `virsh` test double. |
 | **Memory scanner on Windows** | The Windows backend (`ReadProcessMemory`/`VirtualQueryEx` through ctypes) is implemented but untested. The Linux backend is tested. |
 | **Native-process debugger** | Not implemented. The debugger page debugs **inside the emulator** only. A gdb-based native debugger was deferred: the gdb on the development machine was broken (missing `libboost_regex`), so it could not be built and tested. |
 
@@ -30,6 +30,9 @@ DFT reports what it could and could not do; read the status, warnings and errors
   - Example: the WannaCry worm payload stops after a few hundred instructions on an invalid instruction.
 - **VM sandbox**
   - Evasive malware may detect the VM and stay dormant.
+  - The isolated network has no DNS server, so DNS lookups never reach the wire and the packet capture is often empty. Sysmon still records the lookups (event ID 22).
+  - Sysmon DNS events can carry the clock of the moment the snapshot was taken: Windows timestamps them from a source that the post-revert clock sync doesn't update. Process, file and registry event times are correct.
+  - Known Windows background activity (search indexer, Edge updater, Defender, logs) and DFT's own helper processes are listed as category *other*, without IOCs. Malware that hides in exactly those paths would be labelled the same way, so check the *other* rows too.
   - Without Sysmon, file and registry activity is seen only as a before/after difference: deleted temporary files and transient values are missed.
   - The network is isolated, so command-and-control servers never answer and later stages never download.
 

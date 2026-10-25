@@ -254,3 +254,50 @@ def test_ghidra_headless_decompile(dft_home, tmp_path):
     entry = next(f["entry"] for f in res["functions"] if not f.get("external") and not f.get("thunk"))
     out = ghidra.decompile(res["sha256"], [entry], {}, timeout=900)
     assert out and out[0]["entry"] == entry and out[0].get("c")
+
+
+def test_guest_write_chunks_fit_in_one_command_line_argument():
+    """virsh receives each chunk as one argv entry; Linux limits a single argument to 128 KiB."""
+    import json as _json
+    from dft.re.vmsandbox import Guest, VMConfig, Virsh
+    sent = []
+
+    class V(Virsh):
+        def agent(self, cmd, args=None, timeout=60):
+            sent.append(len(_json.dumps({"execute": cmd, "arguments": args or {}})))
+            return {"guest-file-open": 7}.get(cmd, {})
+    Guest(V(VMConfig.from_settings({"vm_domain": "x", "vm_snapshot": "y"}))).write("C:\\a.bin", os.urandom(3 * 1024 * 1024))
+    assert len(sent) > 3 and max(sent) < 128 * 1024
+
+
+def test_vm_noise_classification():
+    from dft.re.behaviour import iocs
+    from dft.re.vmsandbox import classify_noise
+    mk = lambda c, e, t: {"category": c, "event": e, "target": t, "details": {}, "api": None}
+    ev = classify_noise([
+        mk("file", "file_modify", r"C:\Users\S\AppData\Local\Packages\Microsoft.Windows.Search_cw5n1h2txyewy\AppData\Indexed DB\edb.log"),
+        mk("file", "file_create", r"C:\Users\Public\note.txt"),
+        mk("process", "process_create", r'"C:\Program Files\Qemu-ga\gspawn-win64-helper.exe" 4 5 C:\dft\s.exe'),
+        mk("process", "process_running", r'"C:\Program Files (x86)\Microsoft\EdgeUpdate\MicrosoftEdgeUpdate.exe" /svc'),
+        mk("process", "process_create", "cmd.exe /c whoami")])
+    assert [e["category"] for e in ev] == ["other", "file", "other", "other", "process"]
+    vals = {i["value"] for i in iocs(ev)}
+    assert vals == {r"C:\Users\Public\note.txt", "cmd.exe /c whoami"}
+
+
+def test_sysmon_orphan_dns_event_matched_by_pid(tmp_path):
+    from dft.re.vmsandbox import parse_sysmon
+    ns = "http://schemas.microsoft.com/win/2004/08/events/event"
+
+    def ev(eid, **d):
+        data = "".join(f"<Data Name='{k}'>{v}</Data>" for k, v in d.items())
+        return (f"<Event xmlns='{ns}'><System><EventID>{eid}</EventID><TimeCreated SystemTime='2026-01-01T00:00:00Z'/></System>"
+                f"<EventData>{data}</EventData></Event>")
+    zero = "{00000000-0000-0000-0000-000000000000}"
+    xml = "<Events>" + ev(1, ProcessGuid="{A}", ProcessId="5888", Image="C:\\dft\\s.exe", CommandLine="C:\\dft\\s.exe",
+                          ParentProcessGuid="{P}") \
+        + ev(22, ProcessGuid=zero, ProcessId="5888", QueryName="c2.example.org", Image="&lt;unknown process&gt;") \
+        + ev(22, ProcessGuid=zero, ProcessId="1234", QueryName="wpad", Image="&lt;unknown process&gt;") + "</Events>"
+    (tmp_path / "s.xml").write_text(xml)
+    out, note = parse_sysmon(tmp_path / "s.xml", "C:\\dft\\s.exe")
+    assert [e["target"] for e in out if e["category"] == "network"] == ["c2.example.org"]

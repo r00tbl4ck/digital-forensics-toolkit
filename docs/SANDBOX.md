@@ -101,7 +101,7 @@ Press **Check VM**. Every blocking line must show OK before VM mode can be selec
 
 ## What a run does
 
-1. Reverts to the clean snapshot (starting the VM if needed) and waits for the guest agent.
+1. Reverts to the clean snapshot (starting the VM if needed), waits for the guest agent and sets the guest clock to the host's time.
 2. Copies the sample and a state-collection script into `C:\dft`, then records a baseline of processes, services, tasks, autoruns, connections and files.
 3. Starts pktmon, then runs the sample:
    - EXE: directly as SYSTEM, or as the configured user through a one-off scheduled task
@@ -119,6 +119,6 @@ Each run is recorded in the audit log.
 
 ## Honest limitations
 
-- VM mode has been tested end to end only against a test double of `virsh` (`tests/fixtures/fake_virsh.py`), not yet against a real Windows guest. Expect rough edges on the first real runs, and report them.
+- VM mode has been tested end to end on a real Windows 10 guest set up exactly as above, but only with DFT's harmless test program, not with real malware yet. See [LIMITATIONS.md](LIMITATIONS.md).
 - Malware that detects VMs may behave differently or do nothing.
 - Malware that uses a guest-to-host escape is outside what any VM sandbox protects against. Keep the host patched.
