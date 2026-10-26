@@ -95,9 +95,9 @@ def test_debugger_page(gui, behaviour_exe):
     db.bp_edit.setText("RegSetValueExA")
     db.add_bp()
     db.start()
-    for _ in range(400):
+    for _ in range(1200):                     # wait for the UI to show the pause, not just the emulator thread
         pump(0.05)
-        if db.dbg and db.dbg.state == "paused":
+        if "entry" in db.status.text():
             break
     assert "entry" in db.status.text()
     db._do("cont")
