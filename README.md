@@ -33,6 +33,7 @@ Use `dft info` to see which engines are available.
 | Memory | `volatility3` |
 | YARA | `yara-python` |
 | Disassembler / extractor | `capstone`, `pefile`, `pyelftools` |
+| Patching (typing assembly) | `keystone-engine` (byte patches work without it) |
 | Emulation / debugger | `speakeasy-emulator`, `unicorn` |
 | Memory scanner | `numpy` |
 | Decompiler | [Ghidra](https://ghidra-sre.org) 11+ with a JDK. Auto-detected in `/opt/ghidra`, or set its folder in Settings. |
@@ -63,7 +64,12 @@ These pages are in the **REVERSE ENGINEERING** section of the sidebar.
 ### Disassembler
 - **Panes:** functions, imports, strings and the payload tree on the left; disassembly, graph, decompiler and hex in the middle; cross-references on the right.
 - **Navigation:** double-click an operand to follow it, use the address box (or a function name) to jump, and **Back** to return.
-- **Decompile:** runs Ghidra headless on the current function. The first run analyses the whole program and caches the project per SHA-256, so later runs are quick.
+- **C code side by side:** each function you open is decompiled automatically by Ghidra and shown next to the assembly. The first time per file, Ghidra analyses the whole program in the background (from seconds to minutes); after that it is cached per SHA-256 and instant. Ghidra writes C-style pseudo-code and restores C++ names where the program still contains them.
+- **Written in:** the header line shows the detected source language and compiler (MSVC C++, GCC, Go, Rust, Delphi, .NET, Python/PyInstaller, AutoIt, VB6, packers such as UPX), with the evidence in its tooltip and a hint on how to get closer to the source. For .NET, Python and AutoIt programs the original code is largely recoverable with the tools named; for native code it is not.
+- **Patching:** right-click an instruction for *Assemble…* (type new assembly, e.g. `jmp 0x401050`), *Edit bytes…*, *NOP out*, *Invert jump* or *Make jump unconditional*. You see the old and new bytes before applying; shorter code is padded with NOPs to the next instruction boundary.
+  - The listing, graph and cross-references are re-analysed so they show the patched code (marked ✎).
+  - The **Patches** tab lists every change with its old and new bytes; any patch can be reverted.
+  - **Save patched copy…** writes a **new file** plus a `.patches.json` record with both hashes. The original file or evidence is never modified, and saving is recorded in the audit log.
 - **Save analysis to case:** stores the results through the `re.static` module, so findings, payloads and IOCs are recorded with the case.
 
 ### Dynamic analysis

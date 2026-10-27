@@ -64,6 +64,8 @@
 | `binary.py` | PE/ELF/raw loader: sections, imports (IAT/GOT), exports, strings |
 | `disasm.py` | Capstone recursive-descent disassembler: functions, basic blocks, CFG, call graph, xrefs to code/data/strings/APIs, thunk and PLT resolution |
 | `extract.py` | Recursive payload extractor: PE resources, overlays, embedded and XOR-encoded PEs, ZIPs (encrypted members are listed, never cracked) |
+| `patch.py` | Patches on an in-memory copy (keystone assembler, NOP, invert/force jumps, byte edits), revert, save as a new file with a JSON record |
+| `langdetect.py` | Source language / compiler / packer identification from compiler traces (Rich header, Go pclntab, Rust panics, CLR header, PyInstaller, ...) |
 | `ghidra.py` + `ghidra_scripts/DftExport.java` | Headless Ghidra analysis and decompilation, cached per SHA-256 |
 | `emulate.py` | Speakeasy emulation of PE/shellcode, giving normalised behaviour events |
 | `vmsandbox.py` + `guest/collect_state.ps1` | libvirt VM sandbox: readiness and isolation checks, revert → run → collect → revert |

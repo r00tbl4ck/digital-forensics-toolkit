@@ -9,7 +9,8 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontDatabase, QKeySequence, QPainter, QPen, QShortcut, QSyntaxHighlighter,
                            QTextCharFormat, QTextCursor)
-from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QFormLayout, QGraphicsScene,
+from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QGraphicsScene,
+                               QMenu,
                                QGraphicsView, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QRadioButton, QSpinBox, QSplitter,
                                QTableWidget, QTableWidgetItem, QTabWidget, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
@@ -301,7 +302,12 @@ class DisassemblerWorkspace(Workspace):
         self.addr.returnPressed.connect(self.goto)
         back = QPushButton("◀ Back")
         back.clicked.connect(self.back)
-        lay.addLayout(hrow(self.info, 1, self.addr, back))
+        self.auto_c = QCheckBox("C code side by side (Ghidra)")
+        self.auto_c.setToolTip("Decompile each function you open automatically. The first time per file Ghidra analyses the whole "
+                               "program in the background (can take minutes); after that it is cached.")
+        self.auto_c.setChecked(True)
+        self.auto_c.toggled.connect(self._toggle_side)
+        lay.addLayout(hrow(self.info, 1, self.auto_c, self.addr, back))
         split = QSplitter()
         # left: navigation tabs
         self.left = QTabWidget()
@@ -323,7 +329,25 @@ class DisassemblerWorkspace(Workspace):
         pd = QPushButton("Dynamic analysis of selected payload")
         pd.clicked.connect(self._payload_dynamic)
         pl.addLayout(hrow(pb, pd))
-        for w, t in ((self.funcs, "Functions"), (self.imports, "Imports"), (self.strings, "Strings"), (pw, "Payloads")):
+        self.patcher = None
+        xw = QWidget()
+        xl = QVBoxLayout(xw)
+        xl.setContentsMargins(0, 0, 0, 0)
+        tip = QLabel("Right-click an instruction in the Disassembly to patch it. The original file is never changed: "
+                     "<b>Save patched copy</b> writes a new file plus a .patches.json record.")
+        tip.setWordWrap(True)
+        tip.setObjectName("Muted")
+        xl.addWidget(tip)
+        self.patch_table = DataTable(columns=["address", "file_offset", "old", "new", "note"])
+        self.patch_table.view.doubleClicked.connect(lambda *_: self._patch_goto())
+        xl.addWidget(self.patch_table, 1)
+        rv = QPushButton("Revert selected")
+        rv.clicked.connect(self._patch_revert_selected)
+        sv = QPushButton("Save patched copy…")
+        sv.setObjectName("Primary")
+        sv.clicked.connect(self.save_patched)
+        xl.addLayout(hrow(rv, None, sv))
+        for w, t in ((self.funcs, "Functions"), (self.imports, "Imports"), (self.strings, "Strings"), (pw, "Payloads"), (xw, "Patches")):
             self.left.addTab(w, t)
         split.addWidget(self.left)
         # centre
@@ -333,6 +357,8 @@ class DisassemblerWorkspace(Workspace):
         self.asm.setFont(mono())
         self.asm.setLineWrapMode(QPlainTextEdit.NoWrap)
         self.asm.mouseDoubleClickEvent = self._asm_double
+        self.asm.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.asm.customContextMenuRequested.connect(self._asm_menu)
         AsmHighlighter(self.asm.document(), theme)
         self.graph = CFGView(theme)
         dw = QWidget()
@@ -344,7 +370,7 @@ class DisassemblerWorkspace(Workspace):
         self.dec_all.setChecked(True)
         self.dec_n = QSpinBox()
         self.dec_n.setRange(0, 100000)
-        self.dec_n.setValue(300)
+        self.dec_n.setValue(3000)
         self.dec_status = QLabel()
         self.dec_status.setObjectName("Muted")
         dl.addLayout(hrow(self.dec_btn, self.dec_all, self.dec_n, QLabel("functions"), 1, self.dec_status))
@@ -356,7 +382,19 @@ class DisassemblerWorkspace(Workspace):
         dl.addWidget(self.dec)
         from dft.gui.workspaces.hexview import HexView
         self.hex = HexView(theme)
-        self.center.addTab(self.asm, "Disassembly")
+        self.side_c = QPlainTextEdit()
+        self.side_c.setReadOnly(True)
+        self.side_c.setFont(mono())
+        self.side_c.setLineWrapMode(QPlainTextEdit.NoWrap)
+        CHighlighter(self.side_c.document())
+        self.asm_split = QSplitter()
+        self.asm_split.addWidget(self.asm)
+        self.asm_split.addWidget(self.side_c)
+        self.asm_split.setSizes([540, 440])
+        self.c_cache: dict[int, dict] = {}
+        self.ghidra_state = None          # None / running / ready / unavailable / failed
+        self._dec_pending: set[int] = set()
+        self.center.addTab(self.asm_split, "Disassembly")
         self.center.addTab(self.graph, "Graph")
         self.center.addTab(dw, "Decompiler")
         self.center.addTab(self.hex, "Hex")
@@ -373,11 +411,23 @@ class DisassemblerWorkspace(Workspace):
         rl.addWidget(QLabel("<b>Cross-references</b> (double-click to follow)"))
         rl.addWidget(self.xrefs, 1)
         split.addWidget(right)
-        split.setSizes([330, 820, 300])
+        split.setSizes([280, 980, 260])
+        split.setStretchFactor(0, 1)
+        split.setStretchFactor(1, 4)
+        split.setStretchFactor(2, 1)
+        self.left.setMinimumWidth(200)
+        self._main_split = split
         lay.addWidget(split, 1)
 
     def refresh(self):
         self.sample.reload()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if not getattr(self, "_sized", False):          # apply proportions once the real width is known
+            self._sized = True
+            w = max(self._main_split.width(), 1000)
+            self._main_split.setSizes([int(w * 0.2), int(w * 0.62), int(w * 0.18)])
 
     # ------------------------------------------------------------------ analysis
     def analyze(self, path: str | None = None):
@@ -397,17 +447,31 @@ class DisassemblerWorkspace(Workspace):
             sha = hash_file(p, ["sha256"])["sha256"]
             ex = Extractor(data_home() / "re_cache" / sha / "payloads", cancelled=cancelled)
             pays = ex.run(p)
-            return b, d, pays, sha
+            from dft.re.langdetect import detect
+            with open(p, "rb") as fh:
+                langs = detect(fh.read(), b)
+            return b, d, pays, sha, langs
         self.main.run_task(Task(f"Disassemble {Path(p).name}", work), self._loaded)
 
     def _loaded(self, res):
-        self.bin, self.dis, self.payloads, self.sha = res
+        self.bin, self.dis, self.payloads, self.sha, self.langs = res
+        from dft.re.patch import PatchError, Patcher
+        try:
+            self.patcher = Patcher(self.bin)
+        except (PatchError, OSError):
+            self.patcher = None
+        self.patch_table.set_rows([])
         self.ghidra_meta = None
+        self.c_cache, self.ghidra_state, self._dec_pending = {}, None, set()
         b, d = self.bin, self.dis
         self.info.setText(f"<b>{escape(Path(b.path).name)}</b> · {b.format} {b.arch} · entry "
                           f"{hex(b.entry) if b.entry is not None else '-'} · {len(d.functions)} functions · {len(b.imports)} imports · "
                           f"{len(d.strings)} strings · {max(0, len(self.payloads) - 1)} embedded payloads"
+                          + "<br>Written in: " + ", ".join(f"<b>{escape(x.language)}</b> ({escape(x.toolchain)}, {x.confidence})"
+                                                           for x in self.langs)
                           + (f" · <span style='color:#f59e0b'>{escape('; '.join(d.warnings)[:200])}</span>" if d.warnings else ""))
+        self.info.setToolTip("\n\n".join(f"{x.language} - {x.toolchain} ({x.confidence})\nEvidence: {'; '.join(x.evidence)}\n"
+                                         f"How to read it: {x.readable_source}" for x in self.langs))
         self.funcs.set_rows(d.summary_rows())
         imp_rows = []
         for slot, name in sorted(b.imports.items()):
@@ -467,18 +531,27 @@ class DisassemblerWorkspace(Workspace):
                 tgt = ""
                 if ins.target is not None and ins.target in d.functions and not ins.comment:
                     tgt = f"    ; {d.functions[ins.target].name}"
-                lines.append(f"  {ins.address:016x}  {ins.raw.hex(' ')[:29]:<30}{ins.mnemonic:<8} {ins.op_str}"
+                mark = "✎" if self.patcher and self.patcher.is_patched(ins.address) else " "
+                lines.append(f"{mark}{self._fmt_insn(ins)}"
                              + (f"    ; {ins.comment}" if ins.comment else tgt))
             lines.append("")
         self.asm.setPlainText("\n".join(lines))
         if hl_line is not None:
             self._highlight_line(hl_line)
         self.graph.show_function(f)
+        self._auto_decompile(f.address)
         self._show_xrefs(f)
         self.dec_status.setText(f"function {f.name} @ 0x{f.address:x}")
         off = self.bin.va_to_offset(f.address)
         if off is not None:
             self.hex.goto(off, 1)
+
+    def _fmt_insn(self, ins) -> str:
+        """Compact listing line: address sized to the image, at most 7 opcode bytes, then the instruction."""
+        width = max(8, len(f"{max((sec.end for sec in self.bin.sections), default=0):x}"))
+        raw = ins.raw.hex(" ")
+        raw = raw if len(ins.raw) <= 7 else ins.raw[:6].hex(" ") + " …"
+        return f"{ins.address:0{width}x}  {raw:<21} {ins.mnemonic:<7} {ins.op_str}"
 
     def show_linear(self, va: int, remember=True):
         if remember and self.cur_func is not None:
@@ -488,7 +561,7 @@ class DisassemblerWorkspace(Workspace):
         lines = [f"; linear listing from 0x{va:x} (not inside a recognised function)"]
         for ins in rows:
             self.line_insn[len(lines)] = ins
-            lines.append(f"  {ins.address:016x}  {ins.raw.hex(' ')[:29]:<30}{ins.mnemonic:<8} {ins.op_str}" + (f"    ; {ins.comment}" if ins.comment else ""))
+            lines.append(f" {self._fmt_insn(ins)}" + (f"    ; {ins.comment}" if ins.comment else ""))
         self.asm.setPlainText("\n".join(lines))
         self.center.setCurrentIndex(0)
 
@@ -607,6 +680,136 @@ class DisassemblerWorkspace(Workspace):
         self.sample.path.setText(p.path)
         self.analyze(p.path)
 
+    # ------------------------------------------------------------------ patching
+    def _insn_at_cursor(self, pos=None):
+        cur = self.asm.cursorForPosition(pos) if pos is not None else self.asm.textCursor()
+        return self.line_insn.get(cur.blockNumber())
+
+    def _asm_menu(self, pos):
+        ins = self._insn_at_cursor(pos)
+        menu = self.asm.createStandardContextMenu()
+        if ins and self.patcher:
+            from dft.re.patch import JCC_PAIRS
+            menu.addSeparator()
+            hdr = menu.addAction(f"Patch 0x{ins.address:x}: {ins.mnemonic} {ins.op_str}")
+            hdr.setEnabled(False)
+            menu.addAction("Assemble…", lambda: self.patch_assemble(ins))
+            menu.addAction("Edit bytes…", lambda: self.patch_bytes(ins))
+            menu.addAction("NOP out instruction", lambda: self._patch(lambda: self.patcher.nop(ins.address), ins.address))
+            if ins.mnemonic in JCC_PAIRS:
+                menu.addAction(f"Invert jump ({ins.mnemonic} → {JCC_PAIRS[ins.mnemonic]})",
+                               lambda: self._patch(lambda: self.patcher.invert_jump(ins.address), ins.address))
+                menu.addAction("Make jump unconditional (jmp)",
+                               lambda: self._patch(lambda: self.patcher.force_jump(ins.address), ins.address))
+            if self.patcher.is_patched(ins.address):
+                p = next(p for p in self.patcher.patches if p.va <= ins.address < p.va + len(p.new))
+                menu.addAction("Revert patch here", lambda: self._revert(p.va))
+        elif ins and not self.patcher:
+            menu.addSeparator()
+            menu.addAction("Patching is available for x86/x64 files only").setEnabled(False)
+        menu.exec(self.asm.viewport().mapToGlobal(pos))
+
+    def _confirm_plan(self, va, new: bytes, title) -> bool:
+        from dft.re.patch import PatchError
+        try:
+            plan = self.patcher.plan(va, new)
+        except PatchError as e:
+            error(self, str(e))
+            return False
+        return confirm(self, title, f"At 0x{va:x}\n\nold: {plan['old'].hex(' ')}\nnew: {plan['new'].hex(' ')}\n\n"
+                                    f"Overwrites: {'; '.join(plan['overwrites'])}"
+                                    + ("\n(remaining bytes filled with NOP)" if len(plan['new']) > len(new) else "") + "\n\nApply?")
+
+    def patch_assemble(self, ins):
+        from dft.re.patch import PatchError, available
+        ok, why = available()
+        if not ok:
+            return error(self, why)
+        text, ok = QInputDialog.getText(self, "Assemble", f"New instruction(s) at 0x{ins.address:x}  (separate with ;)",
+                                        text=f"{ins.mnemonic} {ins.op_str}".strip())
+        if not ok or not text.strip():
+            return
+        try:
+            new = self.patcher.assemble(text.strip(), ins.address)
+        except PatchError as e:
+            return error(self, str(e))
+        if self._confirm_plan(ins.address, new, "Assemble"):
+            self._patch(lambda: self.patcher.apply(ins.address, new, f"asm: {text.strip()}"), ins.address)
+
+    def patch_bytes(self, ins):
+        text, ok = QInputDialog.getText(self, "Edit bytes", f"New bytes at 0x{ins.address:x} (hex)", text=ins.raw.hex(" "))
+        if not ok:
+            return
+        try:
+            new = bytes.fromhex(text.replace(" ", ""))
+        except ValueError:
+            return error(self, "Not valid hex bytes.")
+        if new and self._confirm_plan(ins.address, new, "Edit bytes"):
+            self._patch(lambda: self.patcher.apply(ins.address, new, "bytes"), ins.address)
+
+    def _patch(self, fn, va):
+        from dft.re.patch import PatchError
+        try:
+            p = fn()
+        except PatchError as e:
+            return error(self, str(e))
+        self.notify(f"Patched 0x{p.va:x}: {p.note}")
+        self._after_patch(va)
+
+    def _revert(self, va):
+        from dft.re.patch import PatchError
+        try:
+            self.patcher.revert(va)
+        except PatchError as e:
+            return error(self, str(e))
+        self._after_patch(va)
+
+    def _patch_revert_selected(self):
+        r = self.patch_table.current_row()
+        if r:
+            self._revert(int(r["address"], 16))
+
+    def _patch_goto(self):
+        r = self.patch_table.current_row()
+        if r and self.dis:
+            va = int(r["address"], 16)
+            self.show_function(va, highlight=va)
+
+    def _after_patch(self, va):
+        """Re-analyse the patched in-memory image so control flow, graph and xrefs follow the patch."""
+        self.patch_table.set_rows([p.row() for p in self.patcher.patches])
+        b, func = self.bin, self.cur_func
+
+        def work(progress=None, cancelled=None):
+            from dft.re.disasm import Disassembler
+            return Disassembler(b).analyze(None, cancelled)
+
+        def done(d):
+            self.dis = d
+            self.funcs.set_rows(d.summary_rows())
+            self.cur_func = None
+            self.show_function(func if func in d.functions else va, remember=False, highlight=va)
+        self.main.run_task(Task("Re-analyse patched code", work), done, quiet=True)
+
+    def save_patched(self):
+        if not self.patcher or not self.patcher.patches:
+            return error(self, "No patches yet: right-click an instruction in the Disassembly to patch it.")
+        src = Path(self.bin.path)
+        default = str(Path.home() / f"{src.stem}.patched{src.suffix or '.bin'}")
+        dest, _ = QFileDialog.getSaveFileName(self, "Save patched copy", default)
+        if not dest:
+            return
+        from dft.re.patch import PatchError
+        try:
+            rec = self.patcher.save(dest)
+        except (PatchError, OSError) as e:
+            return error(self, str(e))
+        from dft.database.audit import audit
+        audit(self.state.db, "re.patched_copy_saved", {"case": self.state.case_id, "source": rec["source"],
+                                                         "source_sha256": rec["source_sha256"], "patched": rec["patched"],
+                                                         "patched_sha256": rec["patched_sha256"], "patches": len(rec["patches"])})
+        self.notify(f"Patched copy saved: {dest} ({len(rec['patches'])} patch(es)); the original is unchanged")
+
     def _payload_dynamic(self):
         p = self._payload(self.ptree.currentItem())
         if not p or not p.path:
@@ -624,38 +827,108 @@ class DisassemblerWorkspace(Workspace):
             return va + base
         return va
 
-    def decompile(self):
-        if not self.dis or self.cur_func is None:
-            return error(self, "Analyse a sample and select a function first.")
+    def _toggle_side(self, on):
+        self.side_c.setVisible(on)
+        if on and self.cur_func is not None:
+            self._auto_decompile(self.cur_func)
+
+    def _set_c(self, text):
+        self.side_c.setPlainText(text)
+        self.dec.setPlainText(text)
+
+    def _format_c(self, f, meta):
+        head = f"// {f['name']} @ 0x{f['entry']:x}   [{meta.get('language', '')}]\n// {f.get('signature', '')}\n"
+        if self.patcher and self.patcher.patches:
+            head += "// NOTE: decompiled from the ORIGINAL file - your patches are not reflected here\n"
+        return head + "\n" + (f.get("c") or f"// decompilation failed: {f.get('error')}")
+
+    def _auto_decompile(self, func_va, force=False):
+        if not (self.auto_c.isChecked() or force) or not self.bin:
+            return
         from dft.re import ghidra
-        settings = self.state.settings()
-        if not ghidra.find_ghidra(settings):
-            return error(self, "Ghidra was not found. Install Ghidra and set its folder in Settings → Reverse engineering.")
-        path, sha, func = self.bin.path, self.sha, self.cur_func
-        n = self.dec_n.value() if self.dec_all.isChecked() else 0
+        if self.ghidra_state in (None, "unavailable") and not ghidra.find_ghidra(self.state.settings()):
+            self.ghidra_state = "unavailable"
+            return self._set_c("// Ghidra was not found, so no C code can be shown.\n// Install Ghidra and set its folder in "
+                               "Settings -> Reverse engineering.")
+        if self.ghidra_state == "failed" and not force:
+            return
+        gva = self._ghidra_va(func_va)
+        if gva in self.c_cache:
+            return self._set_c(self._format_c(self.c_cache[gva], self.ghidra_meta or {}))
+        if self.ghidra_state in (None, "failed"):
+            return self._ghidra_analyze()
+        if self.ghidra_state == "running":
+            return self._set_c("// Ghidra is analysing the whole program (first time for this file only; cached afterwards)...")
+        self._set_c(f"// decompiling 0x{func_va:x} ...")
+        self._decompile_one(gva)
+
+    def _ghidra_analyze(self):
+        from dft.re import ghidra
+        settings, path, n = self.state.settings(), self.bin.path, self.dec_n.value() if self.dec_all.isChecked() else 0
+        self.ghidra_state = "running"
+        self.dec_status.setText("Ghidra: analysing...")
+        self._set_c("// Ghidra is analysing the whole program (first time for this file only; cached afterwards)...")
+        sha = self.sha
 
         def work(progress=None, cancelled=None):
             res = ghidra.analyze(path, settings, n, cancelled=cancelled, progress=progress)
-            meta = res["meta"]
-            base = int(meta.get("image_base", 0))
-            gva = func + base if self.bin.format == "ELF" and func < base else func
-            known = {f["entry"]: f for f in res["functions"]}
-            if gva in known and known[gva].get("c"):
-                return meta, known[gva], res["cached"]
-            out = ghidra.decompile(sha, [gva], settings, cancelled=cancelled)
-            return meta, (out[0] if out else None), res["cached"]
+            try:                                   # functions decompiled on demand in earlier sessions
+                import json
+                extra = json.loads((Path(res["project"]) / "decompiled.json").read_text())
+                extra = [v for v in (extra.values() if isinstance(extra, dict) else extra) if isinstance(v, dict)]
+            except Exception:
+                extra = []
+            return res, extra
 
         def done(r):
-            meta, f, cached = r
-            self.ghidra_meta = meta
-            if not f:
-                self.dec.setPlainText("// Ghidra has no function at this address (it may have split or merged functions differently).")
-            else:
-                self.dec.setPlainText(f"// {f['name']} @ 0x{f['entry']:x}   [{meta.get('language')}]\n// {f['signature']}\n\n"
-                                      + (f.get("c") or f"// decompilation failed: {f.get('error')}"))
-            self.dec_status.setText("Ghidra project cached" if cached else "Ghidra analysis complete")
-            self.center.setCurrentIndex(2)
-        self.main.run_task(Task("Ghidra decompilation", work), done)
+            if sha != self.sha:
+                return
+            res, extra = r
+            self.ghidra_meta = res["meta"]
+            for f in list(res["functions"]) + extra:
+                if f.get("c") or f.get("error"):
+                    self.c_cache[int(f["entry"])] = f
+            self.ghidra_state = "ready"
+            self.dec_status.setText(f"Ghidra: {sum(1 for f in self.c_cache.values() if f.get('c'))} functions decompiled"
+                                    + (" (cached)" if res["cached"] else ""))
+            if self.cur_func is not None:
+                self._auto_decompile(self.cur_func, force=True)
+
+        def failed(msg, tb):
+            self.ghidra_state = "failed"
+            self._set_c(f"// Ghidra analysis failed: {msg}\n// Press 'Decompile current function' to retry.")
+        self.main.state.tasks.submit(Task("Ghidra analysis", work), done, failed, quiet=True)
+
+    def _decompile_one(self, gva):
+        if gva in self._dec_pending:
+            return
+        from dft.re import ghidra
+        self._dec_pending.add(gva)
+        settings, sha = self.state.settings(), self.sha
+
+        def work(progress=None, cancelled=None):
+            return ghidra.decompile(sha, [gva], settings, cancelled=cancelled)
+
+        def done(out):
+            self._dec_pending.discard(gva)
+            if sha != self.sha:
+                return
+            self.c_cache[gva] = out[0] if out else {"entry": gva, "name": f"0x{gva:x}", "signature": "",
+                                                    "error": "Ghidra has no function at this address (it may split or merge functions differently)"}
+            if self.cur_func is not None and self._ghidra_va(self.cur_func) == gva:
+                self._set_c(self._format_c(self.c_cache[gva], self.ghidra_meta or {}))
+
+        def failed(msg, tb):
+            self._dec_pending.discard(gva)
+            if self.cur_func is not None and self._ghidra_va(self.cur_func) == gva:
+                self._set_c(f"// decompilation failed: {msg}")
+        self.main.state.tasks.submit(Task(f"Decompile 0x{gva:x}", work), done, failed, quiet=True)
+
+    def decompile(self):
+        if not self.dis or self.cur_func is None:
+            return error(self, "Analyse a sample and select a function first.")
+        self.center.setCurrentIndex(2)
+        self._auto_decompile(self.cur_func, force=True)
 
     def save_to_case(self):
         try:

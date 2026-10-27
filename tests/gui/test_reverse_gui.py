@@ -59,6 +59,7 @@ def test_disassembler_page(gui, behaviour_exe):
     w, pump, wait, errors = gui
     w.go("Disassembler")
     d = w.pages["Disassembler"]
+    d.auto_c.setChecked(False)                 # Ghidra is exercised by its own slow test
     _adhoc(d, behaviour_exe)
     d.analyze()
     wait()
@@ -129,4 +130,32 @@ def test_memory_scanner_page(gui, monkeypatch):
     finally:
         for p in ms.children:
             p.terminate()
+    assert errors == []
+
+
+def test_disassembler_patch_and_save_copy(gui, behaviour_exe, tmp_path, monkeypatch):
+    import hashlib
+    from PySide6.QtWidgets import QFileDialog
+    w, pump, wait, errors = gui
+    w.go("Disassembler")
+    d = w.pages["Disassembler"]
+    d.auto_c.setChecked(False)
+    _adhoc(d, behaviour_exe)
+    d.analyze()
+    wait()
+    assert "Written in:" in d.info.text()
+    before = hashlib.sha256(Path(behaviour_exe).read_bytes()).hexdigest()
+    va = d.bin.entry
+    d._patch(lambda: d.patcher.nop(va), va)
+    wait()
+    assert d.patch_table.model.rowCount() == 1
+    assert "nop" in d.asm.toPlainText() and "✎" in d.asm.toPlainText()
+    out = tmp_path / "patched.exe"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (str(out), "")))
+    d.save_patched()
+    assert out.exists() and (tmp_path / "patched.exe.patches.json").exists()
+    assert hashlib.sha256(Path(behaviour_exe).read_bytes()).hexdigest() == before
+    d._revert(va)
+    wait()
+    assert d.patch_table.model.rowCount() == 0
     assert errors == []

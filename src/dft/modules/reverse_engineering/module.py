@@ -89,6 +89,15 @@ class ReverseEngineering(ForensicModule):
         r.add_table("functions", d.summary_rows())
         r.add_table("sections", [{"name": s.name, "address": f"0x{s.va:x}", "size": s.size, "file_offset": s.file_offset,
                                   "executable": s.executable} for s in b.sections])
+        from dft.re.langdetect import detect
+        with open(p, "rb") as fh:
+            langs = detect(fh.read(), b)
+        r.add_table("language", [x.row() for x in langs])
+        r.summary["language"] = ", ".join(f"{x.language} ({x.toolchain})" for x in langs)
+        r.add_finding("Source language / toolchain", "; ".join(f"{x.language} - {x.toolchain} ({x.confidence} confidence): "
+                                                                 f"{', '.join(x.evidence[:4])}" for x in langs)
+                      + ". Heuristic, based on compiler traces; the original source code itself is not recoverable from native code.",
+                      kind="interpretation", languages=[x.row() for x in langs])
         # API cross-references grouped by capability
         groups = _groups()
         api_rows, by_group = [], defaultdict(set)

@@ -16,6 +16,13 @@ DFT reports what it could and could not do; read the status, warnings and errors
   - Architectures: x86 and x86-64 (PE, ELF, raw).
   - Function discovery uses entry points, exports, symbols, call targets and prologue scanning. Obfuscated or packed code, jump tables and indirect calls are only partly resolved; the counts of unresolved jumps are shown.
   - It is not a substitute for IDA or Ghidra's full analysis. Use the Decompiler tab, which runs real Ghidra, for difficult functions.
+- **Patching**
+  - x86 and x64 only. Patches change bytes in place: code cannot be inserted or grown beyond the instructions it replaces, and relocations, signatures and integrity checks inside the program are not updated (the PE header checksum is).
+  - A signed file is no longer validly signed after patching.
+- **"Translate to C" / original language**
+  - Ghidra's output is C-like pseudo-code reconstructed from machine code, not the original source: names, comments, types and structure are mostly lost.
+  - The C view shows the ORIGINAL file even after you patch it; save the patched copy and open that to decompile the patched code.
+  - Language detection is heuristic (compiler traces); stripped, packed or unusual binaries may be reported as unknown or misidentified. Every verdict lists its evidence.
 - **Decompiler**
   - Needs a local Ghidra install. The first analysis of a large binary can take minutes; results are cached.
   - For ELF PIE files, DFT and Ghidra use different image bases. DFT maps between them, but an address can occasionally fail to match a Ghidra function.
