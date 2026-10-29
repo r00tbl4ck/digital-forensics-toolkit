@@ -10,7 +10,7 @@ DFT is a desktop forensic workstation for Linux, written in Python with a PySide
   - extraction of embedded payloads
   - dynamic analysis, either emulated or in a VM sandbox
   - an emulated debugger
-  - a Cheat-Engine-style memory scanner
+  - a Cheat-Engine-style memory editor (scanner, cheat tables, pointers, hotkeys, what-writes)
 
 > **Read [docs/LIMITATIONS.md](docs/LIMITATIONS.md)** before relying on any result.
 > DFT is a tool to support an examiner, not a substitute for one.
@@ -35,7 +35,7 @@ Use `dft info` to see which engines are available.
 | Disassembler / extractor | `capstone`, `pefile`, `pyelftools` |
 | Patching (typing assembly) | `keystone-engine` (byte patches work without it) |
 | Emulation / debugger | `speakeasy-emulator`, `unicorn` |
-| Memory scanner | `numpy` |
+| Memory editor | `numpy`, `capstone`; optional `keystone-engine` (assemble), `jeepney` (system-wide hotkeys) |
 | Decompiler | [Ghidra](https://ghidra-sre.org) 11+ with a JDK. Auto-detected in `/opt/ghidra`, or set its folder in Settings. |
 | VM sandbox | libvirt/`virsh` and a prepared Windows VM. See [docs/SANDBOX.md](docs/SANDBOX.md). |
 
@@ -86,14 +86,33 @@ Pick the mode for each run:
 - Registers are editable, and you can view and patch memory or browse the memory map and the API-call log.
 - Patches change emulator memory only. The file on disk is never modified.
 
-### Memory scanner
-Cheat-Engine-style scanning of a live process you own.
-- **Value types:** integers, floats, strings and bytes.
-- **First scan:** exact, between, bigger, smaller or unknown.
-- **Next scan:** changed, unchanged, increased, decreased, increased by, decreased by.
-- **Address list:** edit values and freeze them.
+### Memory editor (Cheat-Engine-style)
+Scan and edit the memory of a live program you own (page **Reverse engineering → Memory editor**).
+- **Scanning:** integers (8–64-bit, signed/unsigned), float, double, text (UTF-8/UTF-16) and byte patterns with `??` wildcards.
+  First scan: exact, bigger, smaller, between, unknown initial value. Next scan: exact, bigger, smaller, between, changed,
+  unchanged, increased (by), decreased (by), optionally *compared to the first scan*. Undo scan, float rounding modes
+  (rounded / truncated / exact), fast aligned scan, writable/executable filters, address range or module filter, and
+  pausing the program while scanning.
+- **Cheat table:** addresses, multi-level pointers (`[[game.exe+1A2B0]+10]+8` expressions), groups, colours, hex display,
+  descriptions. Change values (several at once), freeze with *set*, *allow increase* or *allow decrease*.
+- **Code patches:** replace instructions with NOPs or assemble new ones; the original bytes are checked before writing and
+  restored when you untick the entry. A patch can also find its address by a unique byte pattern.
+- **Hotkeys:** per entry; actions toggle, activate, deactivate, set value, increase by, decrease by. They work while DFT
+  has focus; **Enable system-wide hotkeys** registers them with the desktop (KDE/GNOME portal, you confirm them in the
+  desktop's dialog) so they also work in-game. This needs the `jeepney` package (`pip install jeepney`).
+- **Pointer scanner:** finds static pointer chains to an address (levels, max offset, negative offsets), and filters them
+  after a restart of the program by new address or by value. Results can be saved and loaded.
+- **Find out what writes / accesses an address:** x86-64 hardware breakpoints (Linux, ptrace) list each instruction with
+  its hit count and registers; one click turns an instruction into a NOP code patch.
+- **Memory viewer:** live disassembly and editable hex of any address.
+- **Tables:** saved as `.dftct` (JSON). Cheat Engine `.CT` files can be imported and exported; their auto-assembler and Lua
+  scripts are kept as text but **not executed**.
 
-On Linux with `kernel.yama.ptrace_scope=1` (the default on most distributions), DFT can only read processes that it started itself. Use **Start program…** for those.
+Every attach, write, patch, watch and pointer scan is written to the audit log.
+
+On Linux with `kernel.yama.ptrace_scope=1` (the default on most distributions), DFT can only open processes that it started itself
+(and their children). Use **Select process → Start program…** for those, e.g. `wine game.exe`. For Steam/Proton games started by
+Steam, you would have to lower `ptrace_scope` yourself (a system security setting; DFT does not change it).
 
 **Never start malware with Start program.** It runs natively on your machine.
 

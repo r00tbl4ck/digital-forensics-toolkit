@@ -18,7 +18,7 @@
    │            threat_intelligence · reverse_engineering           │
    └───────────────┬───────────────────────────────────────────────┘
                    │
-   re/ (disassembler, extractor, Ghidra bridge, emulator, debugger, VM sandbox, memory scanner)
+   re/ (disassembler, extractor, Ghidra bridge, emulator, debugger, VM sandbox, memory editor)
    native/ (optional C++ library: entropy, histograms, pattern search)
    SQLite database (per installation) + case folders on disk
 ```
@@ -72,6 +72,10 @@
 | `behaviour.py` | Rules over normalised events (from the emulator or the VM), giving findings and IOCs |
 | `emudbg.py` | Interactive debugger on the emulator (its own thread plus a command queue) |
 | `memscan.py` | Process memory scanner (Linux `/proc/<pid>/mem`, Windows `ReadProcessMemory`) |
+| `cheat.py` | Cheat table engine: address expressions, pointers, freeze, code patches, hotkey actions, `.dftct` and CE `.CT` |
+| `pointerscan.py` | Pointer map, backwards pointer-path search, rescan |
+| `watch.py` | "Find what writes/accesses" with x86-64 debug registers over ptrace |
+| `hotkeys.py` | System-wide hotkeys via the XDG GlobalShortcuts portal (jeepney) |
 
 The modules `re.static` and `dynamic.analyze` wrap these for cases and the CLI. The GUI pages in `gui/workspaces/reverse.py` use the libraries directly for interactive work.
 

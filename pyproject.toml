@@ -32,6 +32,7 @@ dependencies = [
 [project.optional-dependencies]
 full = [
   "pytsk3>=20231007",
+  "jeepney>=0.8",
   "libewf-python",
   "yara-python>=4.3",
   "lief>=0.14",

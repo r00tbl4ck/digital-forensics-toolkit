@@ -210,6 +210,60 @@ class WindowsProcess(ProcessMemory):            # pragma: no cover - exercised o
         self.k.CloseHandle(self.h)
 
 
+@dataclass
+class Module:
+    name: str
+    path: str
+    base: int
+    end: int
+
+    @property
+    def size(self) -> int:
+        return self.end - self.base
+
+
+def modules(proc: ProcessMemory) -> list[Module]:
+    """Loaded images (executables, libraries, Wine/Proton PE files) with their base address, from the memory map."""
+    out: dict[str, Module] = {}
+    for r in proc.regions():
+        if not r.path or r.path.startswith("[") or r.path.startswith("/memfd:") or r.path.startswith("anon_inode"):
+            continue
+        path = r.path.replace(" (deleted)", "")
+        m = out.get(path)
+        if m is None:
+            out[path] = Module(os.path.basename(path), path, r.start, r.end)
+        else:
+            m.base, m.end = min(m.base, r.start), max(m.end, r.end)
+    return sorted(out.values(), key=lambda m: m.base)
+
+
+def find_module(proc: ProcessMemory, name: str) -> Module | None:
+    n = name.lower()
+    mods = modules(proc)
+    return next((m for m in mods if m.name.lower() == n), None) or next((m for m in mods if m.path.lower().endswith(n)), None)
+
+
+def suspend(pid: int) -> None:
+    """Pause every thread of the process (SIGSTOP; Windows: NtSuspendProcess)."""
+    if os.name == "nt":                                # pragma: no cover
+        import ctypes
+        h = ctypes.windll.kernel32.OpenProcess(0x0800, False, pid)
+        ctypes.windll.ntdll.NtSuspendProcess(h)
+        ctypes.windll.kernel32.CloseHandle(h)
+    else:
+        os.kill(pid, 19)
+
+
+def resume(pid: int) -> None:
+    if os.name == "nt":                                # pragma: no cover
+        import ctypes
+        h = ctypes.windll.kernel32.OpenProcess(0x0800, False, pid)
+        ctypes.windll.ntdll.NtResumeProcess(h)
+        ctypes.windll.kernel32.CloseHandle(h)
+    else:
+        os.kill(pid, 18)
+
+
 def open_process(pid: int) -> ProcessMemory:
     return WindowsProcess(pid) if os.name == "nt" else LinuxProcess(pid)
 
@@ -254,7 +308,9 @@ def _pattern(vtype: str, value: str, ignore_case: bool) -> re.Pattern:
 
 class Scanner:
     def __init__(self, proc: ProcessMemory, vtype: str = "int32", writable_only: bool = True, aligned: bool = True,
-                 path_filter: str = "", max_snapshot_mb: int = 1024, cancelled=None, progress=None):
+                 path_filter: str = "", max_snapshot_mb: int = 1024, cancelled=None, progress=None,
+                 start: int = 0, stop: int = (1 << 64) - 1, executable: bool | None = None, pause: bool = False,
+                 float_mode: str = "rounded"):
         if vtype not in TYPES and vtype not in TEXT_TYPES:
             raise ValueError(f"unknown type {vtype}")
         self.proc = proc
@@ -271,10 +327,20 @@ class Scanner:
         self.snapshot: list[tuple[int, np.ndarray]] | None = None   # unknown-initial-value mode
         self.text_len = 0
         self.scans = 0
+        self.start, self.stop = int(start), int(stop)
+        self.executable = executable          # None = any, True = only executable regions, False = only non-executable
+        self.pause = pause                    # suspend the target while scanning (values cannot change mid-scan)
+        self.float_mode = float_mode          # rounded / truncated / exact (tolerance-based)
+        self.history: list[tuple] = []        # previous (addrs, values, snapshot) for undo
+        self.first: tuple | None = None       # (addrs, values) of the first scan, for "compare to first scan"
 
     # ---------------------------------------------------------------- helpers
     def _regions(self) -> list[Region]:
-        rs = [r for r in self.proc.regions() if r.readable and (r.writable or not self.writable_only)]
+        rs = [r for r in self.proc.regions() if r.readable and (r.writable or not self.writable_only)
+              and r.end > self.start and r.start < self.stop]
+        if self.executable is not None:
+            rs = [r for r in rs if ("x" in r.perms) == self.executable]
+        rs = [Region(max(r.start, self.start), min(r.end, self.stop), r.perms, r.path) for r in rs]
         if self.path_filter:
             rs = [r for r in rs if self.path_filter.lower() in r.path.lower()]
         return rs
@@ -346,8 +412,17 @@ class Scanner:
     def _pred(self, mode, v1, v2):
         if mode == "exact":
             if self.dtype.kind == "f":
-                tol = abs(float(v1)) * 1e-6 + (1e-6 if self.dtype.itemsize == 4 else 1e-12)
-                return lambda arr: np.abs(arr - float(v1)) <= tol
+                text = str(v1)
+                dec = len(text.split(".", 1)[1]) if "." in text and "e" not in text.lower() else 0
+                v = float(v1)
+                if self.float_mode == "rounded":          # like Cheat Engine: 2.5 matches 2.45 .. 2.549999
+                    half = 0.5 * 10.0 ** -dec
+                    return lambda arr: (arr >= v - half) & (arr < v + half)
+                if self.float_mode == "truncated":        # 2.5 matches 2.5 .. 2.5999
+                    step = 10.0 ** -dec
+                    return lambda arr: (arr >= v) & (arr < v + step) if v >= 0 else (arr <= v) & (arr > v - step)
+                tol = abs(v) * 1e-6 + (1e-6 if self.dtype.itemsize == 4 else 1e-12)
+                return lambda arr: np.abs(arr - v) <= tol
             return lambda arr: arr == self.dtype.type(v1)
         if mode == "between":
             lo, hi = sorted((float(v1), float(v2)))
@@ -359,7 +434,22 @@ class Scanner:
         raise ValueError(f"unknown first-scan mode {mode}")
 
     # ---------------------------------------------------------------- scans
+    def _paused(self, fn):
+        if not self.pause:
+            return fn()
+        suspend(self.proc.pid)
+        try:
+            return fn()
+        finally:
+            resume(self.proc.pid)
+
     def first_scan(self, mode: str = "exact", value=None, value2=None, ignore_case: bool = False) -> int:
+        self.history.clear()
+        n = self._paused(lambda: self._first_scan(mode, value, value2, ignore_case))
+        self.first = (self.addrs.copy(), None if self.values is None else self.values.copy()) if self.snapshot is None else None
+        return n
+
+    def _first_scan(self, mode, value, value2, ignore_case) -> int:
         self.scans = 1
         self.snapshot = None
         if self.vtype in TEXT_TYPES:
@@ -396,7 +486,20 @@ class Scanner:
         self.values = np.concatenate(vv) if vv else np.zeros(0, dtype=self.dtype)
         return int(self.addrs.size)
 
-    def next_scan(self, mode: str, value=None, value2=None) -> int:
+    def next_scan(self, mode: str, value=None, value2=None, against: str = "last") -> int:
+        """Filter the current results. ``against='first'`` compares with the values of the first scan."""
+        self.history.append((self.addrs, self.values, self.snapshot, self.scans))
+        if len(self.history) > 20:
+            self.history.pop(0)
+        return self._paused(lambda: self._next_scan(mode, value, value2, against))
+
+    def undo(self) -> int:
+        if not self.history:
+            raise ValueError("nothing to undo")
+        self.addrs, self.values, self.snapshot, self.scans = self.history.pop()
+        return self.count()
+
+    def _next_scan(self, mode, value, value2, against) -> int:
         if self.vtype in TEXT_TYPES:
             keep = []
             want = encode(self.vtype, value) if mode == "exact" and value is not None and self.vtype != "bytes" else None
@@ -428,7 +531,13 @@ class Scanner:
             self.values = np.concatenate(vv) if vv else np.zeros(0, dtype=self.dtype)
         else:
             cur, valid = self._current(self.addrs)
-            m = self._cmp(mode, self.values, cur, value, value2) & valid
+            old = self.values
+            if against == "first" and self.first and self.first[1] is not None:
+                fa, fv = self.first
+                idx = np.searchsorted(fa, self.addrs)               # first-scan addresses are sorted
+                idx = np.clip(idx, 0, max(fa.size - 1, 0))
+                old = fv[idx] if fa.size else old
+            m = self._cmp(mode, old, cur, value, value2) & valid
             self.addrs, self.values = self.addrs[m], cur[m]
         self.scans += 1
         return int(self.addrs.size)
@@ -441,16 +550,21 @@ class Scanner:
                 return self._pred("between", v1, v2)(cur)
             if mode == "changed":
                 return cur != old
-            if mode == "unchanged":
+            if mode in ("unchanged", "same_as_first"):
                 return cur == old
             if mode == "increased":
                 return cur > old
             if mode == "decreased":
                 return cur < old
-            if mode == "increased_by":
-                return (cur.astype(np.float64) - old.astype(np.float64)) == float(v1)
-            if mode == "decreased_by":
-                return (old.astype(np.float64) - cur.astype(np.float64)) == float(v1)
+            if mode in ("bigger", "smaller"):
+                return self._pred(mode, v1, None)(cur)
+            if mode in ("increased_by", "decreased_by"):
+                d = cur.astype(np.float64) - old.astype(np.float64)
+                if mode == "decreased_by":
+                    d = -d
+                if self.dtype.kind == "f":                     # floats: allow rounding noise
+                    return np.abs(d - float(v1)) <= abs(float(v1)) * 1e-5 + 1e-6
+                return d == float(v1)
         raise ValueError(f"unknown next-scan mode {mode}")
 
     # ---------------------------------------------------------------- results / edit

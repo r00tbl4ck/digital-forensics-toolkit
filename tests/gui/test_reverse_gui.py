@@ -112,24 +112,89 @@ def test_debugger_page(gui, behaviour_exe):
     assert errors == []
 
 
-def test_memory_scanner_page(gui, monkeypatch):
-    from PySide6.QtWidgets import QInputDialog
+def test_memory_editor_page(gui, monkeypatch, tmp_path):
+    import shutil
+    import subprocess
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QFileDialog, QInputDialog
+    from dft.re.cheat import Hotkey
     w, pump, wait, errors = gui
-    target = Path(__file__).parents[1] / "fixtures" / "mem_target.py"
-    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: (f"{sys.executable} {target}", True)))
-    w.go("Memory scanner")
-    ms = w.pages["Memory scanner"]
+    cc = shutil.which("cc") or shutil.which("gcc")
+    if not cc:
+        pytest.skip("no C compiler")
+    exe = tmp_path / "game_target"
+    subprocess.run([cc, "-O0", "-o", str(exe), str(Path(__file__).parents[1] / "fixtures" / "game_target.c")], check=True)
+    g = subprocess.Popen([str(exe)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+
+    def cmd(c):
+        g.stdin.write(c + "\n")
+        g.stdin.flush()
+        return g.stdout.readline().split()
+    player = int(g.stdout.readline().split()[2], 16)
+    w.go("Memory editor")
+    me = w.pages["Memory editor"]
     try:
-        ms.start_program()
-        pump(1.5)
-        assert "Attached" in ms.attached.text()
-        ms.v1.setText("48151623")
-        ms.first_scan()
+        me.attach(g.pid)
+        assert "64-bit" in me.proc_label.text()
+        me.v1.setText("100")
+        me.first_scan()
         wait()
-        assert ms.results.model.rowCount() >= 1
+        cmd("hit")
+        me.mode.setCurrentIndex(me.mode.findData("decreased_by"))
+        me.v1.setText("7")
+        me.next_scan()
+        wait()
+        rows = me.results.model.rows
+        assert any(r["_a"] == player for r in rows)
+        me.results.view.selectRow(next(i for i in range(me.results.proxy.rowCount())
+                                       if me.results.model.row(me.results.proxy.mapToSource(me.results.proxy.index(i, 0)).row())["_a"] == player))
+        me.add_selected_results()
+        e = me.table.entries[-1]
+        assert me.engine.address(e) == player
+        monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("555", True)))
+        me.change_values([e])
+        assert cmd("show")[0] == "555"
+        me.items[e.id].setCheckState(0, Qt.Checked)          # freeze via the checkbox
+        assert e.active
+        cmd("hit")
+        pump(0.3)
+        assert cmd("show")[0] == "555"
+        e.hotkeys.append(Hotkey("F9", "set", "777"))
+        me.rebuild()
+        me._run_hotkey(e.id, e.hotkeys[0].id)
+        pump(0.3)
+        assert cmd("show")[0] == "777"
+        me.items[e.id].setCheckState(0, Qt.Unchecked)
+        assert not e.active
+        out = tmp_path / "t.dftct"
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (str(out), "")))
+        me.save_table()
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(out), "")))
+        me.open_table()
+        assert me.table.entries[-1].hotkeys[0].keys == "F9" and me.engine.read(me.table.entries[-1]) == 777
+        me.memory_view(player)
+        me.watch(player, "write", "int32")
+        me.pointer_scan(player, "int32")
+        pump(0.5)
+        cmd("hit")
+        pump(0.6)
+        from dft.gui.workspaces.memedit import MemoryViewer, PointerScanDialog, WatchDialog
+        wd = next(x for x in me.findChildren(WatchDialog))
+        assert wd.table.model.rowCount() >= 1 and "mov" in wd.table.model.rows[0]["instruction"]
+        wd.close()
+        ps = next(x for x in me.findChildren(PointerScanDialog))
+        ps.levels.setValue(3)
+        ps.scan()
+        wait()
+        assert any(r["offsets"] == "8 0" for r in ps.table.model.rows)
+        ps.close()
+        mv = next(x for x in me.findChildren(MemoryViewer))
+        assert mv.hex.item(0, 0).text() != ""
+        mv.close()
+        pump(0.3)
     finally:
-        for p in ms.children:
-            p.terminate()
+        g.kill()
+        g.wait()
     assert errors == []
 
 

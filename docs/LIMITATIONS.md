@@ -7,10 +7,22 @@ DFT reports what it could and could not do; read the status, warnings and errors
 | Area | State |
 |---|---|
 | **VM sandbox** (dynamic analysis, VM mode) | Tested end to end on a real Windows 10 Pro 22H2 guest (libvirt/KVM, Sysmon, isolated network) with DFT's harmless test program only: process tree, registry persistence, dropped file and DNS lookup were all captured, and the VM was reverted every time. It has **not** yet been exercised with real malware, with DLL samples, or with *run as interactive user*. Automated tests use a `virsh` test double. |
-| **Memory scanner on Windows** | The Windows backend (`ReadProcessMemory`/`VirtualQueryEx` through ctypes) is implemented but untested. The Linux backend is tested. |
+| **Memory editor on Windows** | The Windows backend (`ReadProcessMemory`/`VirtualQueryEx` through ctypes) is implemented but untested. Hardware-breakpoint watching and pause use Linux APIs only. The Linux backend is tested against a real native program (`tests/fixtures/game_target.c`). |
+| **System-wide hotkeys** | The portal session was tested on KDE Plasma (Wayland) without binding keys; binding real keys shows a desktop confirmation dialog and was not automated. In-app hotkeys are tested. |
+| **Memory editor with Wine/Proton games** | Module names and 32/64-bit detection for Wine PE images are implemented but not tested with a real game. |
 | **Native-process debugger** | Not implemented. The debugger page debugs **inside the emulator** only. A gdb-based native debugger was deferred: the gdb on the development machine was broken (missing `libboost_regex`), so it could not be built and tested. |
 
 ## Reverse engineering
+
+- **Memory editor**
+  - Not included: speed hack, Cheat Engine auto-assembler and Lua scripting (imported scripts are shown as text only),
+    code caves / code injection that grows code, trainer generation, kernel-mode access, Mono/.NET/Unity dissectors,
+    structure dissection, and "find what writes" on non-x86-64 or non-Linux systems.
+  - Hardware breakpoints use debug register DR0 only (one watch at a time per process); the program is traced while a
+    watch window is open and is detached cleanly when it closes. Programs with anti-debugging may notice.
+  - Pointer scans keep at most 5,000 paths and 200,000 candidates per level; very large processes can need several GiB
+    of RAM for the pointer map.
+  - Anti-cheat protected online games: do not use it there (bans, terms of service).
 
 - **Disassembler**
   - Architectures: x86 and x86-64 (PE, ELF, raw).

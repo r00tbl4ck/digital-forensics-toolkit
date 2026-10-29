@@ -19,7 +19,7 @@ NAV = [
     ("INVESTIGATION", ["Dashboard", "Investigations", "Evidence", "Timeline", "IOC manager", "Search", "Reports"]),
     ("ANALYSIS", ["File system", "Disk", "Memory", "Malware", "Network", "Images", "Documents", "Windows", "Linux", "Browser",
                   "Mobile", "Threat intel", "Hex viewer"]),
-    ("REVERSE ENGINEERING", ["Disassembler", "Dynamic analysis", "Debugger", "Memory scanner"]),
+    ("REVERSE ENGINEERING", ["Disassembler", "Dynamic analysis", "Debugger", "Memory editor"]),
     ("SYSTEM", ["Batch processing", "Plugin manager", "Settings", "Activity log"]),
 ]
 MODULE_PAGES = {
@@ -140,14 +140,14 @@ class MainWindow(QMainWindow):
         from dft.gui.workspaces.investigation import (ActivityWorkspace, IOCWorkspace, ReportsWorkspace, SearchWorkspace,
                                                       TimelineWorkspace)
         from dft.gui.workspaces.modules import MemoryWorkspace, ModuleWorkspace, NetworkWorkspace
-        from dft.gui.workspaces.reverse import (DebuggerWorkspace, DisassemblerWorkspace, DynamicWorkspace,
-                                                MemoryScannerWorkspace)
+        from dft.gui.workspaces.memedit import MemoryEditorWorkspace
+        from dft.gui.workspaces.reverse import DebuggerWorkspace, DisassemblerWorkspace, DynamicWorkspace
         from dft.gui.workspaces.system import BatchWorkspace, PluginsWorkspace, SettingsWorkspace
         fixed = {"Dashboard": Dashboard, "Investigations": Investigations, "Evidence": EvidenceWorkspace, "Timeline": TimelineWorkspace,
                  "IOC manager": IOCWorkspace, "Search": SearchWorkspace, "Reports": ReportsWorkspace, "Hex viewer": HexWorkspace,
                  "Batch processing": BatchWorkspace, "Plugin manager": PluginsWorkspace, "Settings": SettingsWorkspace,
                  "Activity log": ActivityWorkspace, "Disassembler": DisassemblerWorkspace, "Dynamic analysis": DynamicWorkspace,
-                 "Debugger": DebuggerWorkspace, "Memory scanner": MemoryScannerWorkspace}
+                 "Debugger": DebuggerWorkspace, "Memory editor": MemoryEditorWorkspace}
         for _, items in NAV:
             for name in items:
                 if name in fixed:
