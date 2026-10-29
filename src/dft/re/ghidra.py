@@ -70,6 +70,34 @@ def project_dir(sha256: str) -> Path:
     return d
 
 
+def ghidra_location(proj: Path) -> str:
+    """Project folder path as handed to Ghidra.
+
+    Ghidra rejects project paths with any element starting with '.', and DFT's data
+    folder is usually ~/.local/share/dft. In that case a private symlink without
+    dots (in $XDG_RUNTIME_DIR, mode 0700, or a fresh private temp folder) points
+    at the real project folder, so projects still live in the DFT data folder.
+    """
+    proj = Path(proj).resolve()
+    if not any(part.startswith(".") for part in proj.parts):
+        return str(proj)
+    import os
+    import tempfile
+    base = os.environ.get("XDG_RUNTIME_DIR")
+    if not (base and Path(base).is_dir() and os.stat(base).st_uid == os.getuid() and (os.stat(base).st_mode & 0o077) == 0
+            and not any(part.startswith(".") for part in Path(base).parts)):
+        base = tempfile.mkdtemp(prefix="dft-ghidra-")      # private (0700) and dot-free
+    link = Path(base) / "dft-ghidra-projects"
+    target = proj.parent
+    if link.is_symlink() and Path(os.readlink(link)) != target:
+        link.unlink()
+    if not link.is_symlink():
+        if link.exists():
+            raise RuntimeError(f"{link} exists and is not DFT's symlink; remove it to use Ghidra")
+        link.symlink_to(target, target_is_directory=True)
+    return str(link / proj.name)
+
+
 def _run(cmd: list[str], timeout: int, cancelled=None, progress=None) -> str:
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
                             start_new_session=True)
@@ -132,7 +160,7 @@ def analyze(path: str | Path, settings: dict | None = None, max_functions: int =
             shutil.rmtree(q, ignore_errors=True)
         elif q.exists():
             q.unlink()
-    cmd = [str(exe), str(proj), "DFT", "-import", str(p), "-scriptPath", str(SCRIPT_DIR),
+    cmd = [str(exe), ghidra_location(proj), "DFT", "-import", str(p), "-scriptPath", str(SCRIPT_DIR),
            "-postScript", "DftExport.java", str(out), str(max_functions), str(per_function_timeout),
            "-analysisTimeoutPerFile", str(max(60, timeout - 120))]
     log = _run(cmd, timeout, cancelled, progress)
@@ -157,7 +185,7 @@ def decompile(sha256: str, addresses: list[int], settings: dict | None = None, p
         out = proj / "ondemand.jsonl"
         out.unlink(missing_ok=True)
         prog = _program_name(proj)
-        cmd = [str(exe), str(proj), "DFT", "-process", prog, "-noanalysis", "-readOnly", "-scriptPath", str(SCRIPT_DIR),
+        cmd = [str(exe), ghidra_location(proj), "DFT", "-process", prog, "-noanalysis", "-readOnly", "-scriptPath", str(SCRIPT_DIR),
                "-postScript", "DftExport.java", str(out), "0", str(per_function_timeout), ",".join(f"{a:x}" for a in want)]
         _run(cmd, timeout, cancelled)
         _, funcs = _read_jsonl(out)

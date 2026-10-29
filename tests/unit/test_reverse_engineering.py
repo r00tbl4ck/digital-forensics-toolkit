@@ -301,3 +301,24 @@ def test_sysmon_orphan_dns_event_matched_by_pid(tmp_path):
     (tmp_path / "s.xml").write_text(xml)
     out, note = parse_sysmon(tmp_path / "s.xml", "C:\\dft\\s.exe")
     assert [e["target"] for e in out if e["category"] == "network"] == ["c2.example.org"]
+
+
+def test_ghidra_location_avoids_dot_paths(tmp_path, monkeypatch):
+    """Ghidra rejects project paths containing '.'-prefixed elements (e.g. ~/.local/share/dft)."""
+    import os
+    from dft.re.ghidra import ghidra_location
+    plain = tmp_path / "ghidra" / "abc"
+    plain.mkdir(parents=True)
+    assert ghidra_location(plain) == str(plain.resolve())
+    dotted = tmp_path / ".local" / "share" / "dft" / "ghidra" / "abc"
+    dotted.mkdir(parents=True)
+    run = tmp_path / "run"
+    run.mkdir(mode=0o700)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(run))
+    loc = ghidra_location(dotted)
+    assert not any(p.startswith(".") for p in Path(loc).parts)
+    assert Path(loc).resolve() == dotted.resolve()
+    assert ghidra_location(dotted) == loc                      # idempotent
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / ".hidden"))   # unusable runtime dir -> private temp dir
+    loc2 = ghidra_location(dotted)
+    assert Path(loc2).resolve() == dotted.resolve() and oct(os.stat(Path(loc2).parent.parent).st_mode & 0o777) == "0o700"
