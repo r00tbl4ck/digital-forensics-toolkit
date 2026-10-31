@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QMenu, QPlainTextEdit, QPushButton, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from dft.gui.widgets import DataTable, confirm, error
+from dft.gui.widgets import DataTable, confirm, error, hline
 from dft.gui.workers import Task
 from dft.gui.workspaces.base import Workspace, vbox
 from dft.gui.workspaces.reverse import AsmHighlighter, hrow, mono
@@ -1022,7 +1022,7 @@ class MemoryEditorWorkspace(Workspace):
         self.v2 = QLineEdit()
         self.v2.setPlaceholderText("and (for 'between')")
         self.hexin = QCheckBox("Hex")
-        f.addRow("Value", hrow(self.v1, self.hexin))
+        f.addRow("Value", hline(self.v1, self.hexin))
         f.addRow("", self.v2)
         self.mode = QComboBox()
         self.vtype = QComboBox()
@@ -1053,9 +1053,10 @@ class MemoryEditorWorkspace(Workspace):
         self.case.setChecked(True)
         ol.addRow("Memory", self.writable)
         ol.addRow("Executable", self.execut)
-        ol.addRow("", hrow(self.fast, self.pause))
+        ol.addRow("", self.fast)
+        ol.addRow("", self.pause)
         ol.addRow("Float rounding", self.rounding)
-        ol.addRow("Start / stop", hrow(self.start_a, self.stop_a))
+        ol.addRow("Start / stop", hline(self.start_a, self.stop_a))
         ol.addRow("Region", self.region)
         ol.addRow("", self.case)
         sl.addWidget(og)

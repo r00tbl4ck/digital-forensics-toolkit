@@ -30,17 +30,10 @@ def mono() -> QFont:
     return f
 
 
-def hrow(*items) -> QHBoxLayout:
-    """Horizontal layout from widgets; an int adds stretch with that factor, None adds stretch."""
-    lay = QHBoxLayout()
-    for x in items:
-        if x is None:
-            lay.addStretch()
-        elif isinstance(x, int):
-            lay.addStretch(x)
-        else:
-            lay.addWidget(x)
-    return lay
+def hrow(*items):
+    """Row of widgets; an int adds stretch with that factor, None adds stretch. Wraps when the window is narrow."""
+    from dft.gui.widgets import flowrow
+    return flowrow(*items)
 
 
 def parse_addr(text: str) -> int:

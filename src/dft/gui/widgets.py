@@ -5,9 +5,9 @@ import csv
 import json
 from pathlib import Path
 
-from PySide6.QtCore import (QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, QTimer, QUrl)
+from PySide6.QtCore import (QAbstractTableModel, QModelIndex, QRect, QSize, QSortFilterProxyModel, Qt, QTimer, QUrl)
 from PySide6.QtGui import QColor, QDesktopServices, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout,
+from PySide6.QtWidgets import (QLayout, QSizePolicy, QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox,
                                QPlainTextEdit, QPushButton, QSpinBox, QSplitter, QTableView, QTabWidget, QTextBrowser,
                                QVBoxLayout, QWidget)
@@ -524,3 +524,149 @@ def hbox(*widgets, stretch_last=False, margins=0):
         else:
             lay.addWidget(x)
     return w
+
+
+class FlowLayout(QLayout):
+    """A row that wraps onto more lines when the window is too narrow.
+
+    ``None`` / int entries are flexible spacers; leftover width on a line is shared between its
+    spacers and its horizontally expanding widgets (line edits), so a wide window looks like a
+    normal toolbar row and a narrow one wraps instead of forcing a minimum window width."""
+
+    def __init__(self, parent=None, hspacing=8, vspacing=6):
+        super().__init__(parent)
+        self._items: list = []                  # (QLayoutItem | None, weight)
+        self._h, self._v = hspacing, vspacing
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item):
+        self._items.append((item, 0))
+
+    def add_spacer(self, weight=1):
+        self._items.append((None, max(1, int(weight))))
+        self.invalidate()
+
+    def count(self):
+        return sum(1 for it, _ in self._items if it is not None)
+
+    def _real(self):
+        return [it for it, _ in self._items if it is not None]
+
+    def itemAt(self, i):
+        r = self._real()
+        return r[i] if 0 <= i < len(r) else None
+
+    def takeAt(self, i):
+        r = self._real()
+        if not 0 <= i < len(r):
+            return None
+        it = r[i]
+        self._items = [(x, w) for x, w in self._items if x is not it]
+        return it
+
+    def expandingDirections(self):
+        return Qt.Horizontal
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        return self._do(QRect(0, 0, width, 0), True)
+
+    def setGeometry(self, rect):
+        super().setGeometry(rect)
+        self._do(rect, False)
+
+    def sizeHint(self):
+        w = h = 0
+        for it, _ in self._items:
+            if it is not None and not it.isEmpty():
+                s = it.sizeHint()
+                w += s.width() + self._h
+                h = max(h, s.height())
+        m = self.contentsMargins()
+        return QSize(w + m.left() + m.right(), h + m.top() + m.bottom())
+
+    def minimumSize(self):
+        w = h = 0
+        for it, _ in self._items:
+            if it is not None and not it.isEmpty():
+                s = it.minimumSize().expandedTo(QSize(min(it.sizeHint().width(), 160), 0))
+                w, h = max(w, s.width()), max(h, it.sizeHint().height())
+        m = self.contentsMargins()
+        return QSize(w + m.left() + m.right(), h + m.top() + m.bottom())
+
+    def _do(self, rect, test):
+        m = self.contentsMargins()
+        r = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
+        lines, line, x = [], [], 0
+        for it, wgt in self._items:
+            if it is None:
+                line.append((None, wgt, 0))
+                continue
+            if it.isEmpty():
+                continue
+            w = min(it.sizeHint().width(), r.width())
+            if line and x + w > r.width() and any(e[0] is not None for e in line):
+                lines.append(line)
+                line, x = [], 0
+            line.append((it, 0, w))
+            x += w + self._h
+        if line:
+            lines.append(line)
+        y = r.y()
+        for ln in lines:
+            items = [e for e in ln if e[0] is not None]
+            if not items:
+                continue
+            used = sum(e[2] for e in items) + self._h * (len(items) - 1)
+            extra = max(0, r.width() - used)
+            grow = [e for e in items if e[0].widget() is not None and
+                    e[0].widget().sizePolicy().horizontalPolicy() in (QSizePolicy.Expanding, QSizePolicy.MinimumExpanding)]
+            weights = sum(e[1] for e in ln if e[0] is None) + len(grow)
+            unit = extra / weights if weights else 0
+            lh = max(e[0].sizeHint().height() for e in items)
+            x = r.x()
+            for it, wgt, w in ln:
+                if it is None:
+                    x += unit * wgt
+                    continue
+                if it in [g[0] for g in grow]:
+                    w += unit
+                if not test:
+                    h = it.sizeHint().height()
+                    it.setGeometry(QRect(int(x), int(y + (lh - h) / 2), int(w), h))
+                x += w + self._h
+            y += lh + self._v
+        return int(y - self._v - r.y() + m.top() + m.bottom()) if lines else 0
+
+
+def flowrow(*items) -> FlowLayout:
+    """Like a horizontal row; an int / None is a flexible spacer. Wraps when too narrow."""
+    lay = FlowLayout()
+    for x in items:
+        if x is None:
+            lay.add_spacer(1)
+        elif isinstance(x, int):
+            lay.add_spacer(x)
+        elif isinstance(x, QLayout):
+            holder = QWidget()
+            holder.setLayout(x)
+            lay.addWidget(holder)
+        else:
+            lay.addWidget(x)
+    return lay
+
+
+def hline(*items) -> QHBoxLayout:
+    """Non-wrapping row (for use inside form layouts, which do not give wrapped rows extra height)."""
+    lay = QHBoxLayout()
+    lay.setContentsMargins(0, 0, 0, 0)
+    for x in items:
+        if x is None:
+            lay.addStretch()
+        elif isinstance(x, int):
+            lay.addStretch(x)
+        else:
+            lay.addWidget(x)
+    return lay

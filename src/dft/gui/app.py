@@ -6,12 +6,14 @@ import sys
 import traceback
 
 from PySide6.QtCore import Qt, QSize, QTimer
-from PySide6.QtGui import QAction, QIcon, QKeySequence
-from PySide6.QtWidgets import (QApplication, QComboBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
-                               QMessageBox, QProgressBar, QPushButton, QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtGui import QAction, QColor, QFont, QIcon, QKeySequence
+from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
+                               QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QToolButton,
+                               QVBoxLayout, QWidget)
 
 import dft
-from dft.gui.theme import palette, stylesheet
+from dft.gui.icons import icon
+from dft.gui.theme import colors, palette, stylesheet
 from dft.gui.widgets import Toast, error
 from dft.gui.workers import Task
 
@@ -44,43 +46,54 @@ class MainWindow(QMainWindow):
         self.state = state
         self.setWindowTitle(f"Digital Forensics Toolkit {dft.__version__}")
         self.resize(1500, 920)
+        theme = state.settings().get("theme", "dark")
+        self.colors = colors(theme)
+        self._user_collapsed = False
+        self._auto_collapsed = False
         central = QWidget()
         root = QHBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         # sidebar
         side = QWidget()
-        side.setObjectName("Sidebar")
-        side.setFixedWidth(220)
+        side.setObjectName("SidebarBox")
+        side.setAttribute(Qt.WA_StyledBackground, True)
+        self.side = side
         sl = QVBoxLayout(side)
         sl.setContentsMargins(0, 0, 0, 0)
         sl.setSpacing(0)
-        brand = QLabel("◆ DFT Workstation")
-        brand.setObjectName("Brand")
-        sl.addWidget(brand)
+        self.brand = QLabel()
+        self.brand.setObjectName("Brand")
+        sl.addWidget(self.brand)
         self.nav = QListWidget()
         self.nav.setObjectName("Sidebar")
-        self.nav.setIconSize(QSize(0, 0))
+        self.nav.setIconSize(QSize(18, 18))
+        self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.nav.setVerticalScrollMode(QListWidget.ScrollPerPixel)
+        self.nav_headers = []
         for header, items in NAV:
             h = QListWidgetItem(header)
             h.setFlags(Qt.NoItemFlags)
-            h.setSizeHint(QSize(200, 30))
+            h.setSizeHint(QSize(180, 30))
             f = h.font()
-            f.setPointSizeF(f.pointSizeF() * 0.8)
+            f.setPointSizeF(f.pointSizeF() * 0.78)
             f.setBold(True)
+            f.setLetterSpacing(QFont.AbsoluteSpacing, 1.2)
             h.setFont(f)
-            h.setForeground(Qt.gray)
+            h.setForeground(QColor(self.colors["accent"]))
             self.nav.addItem(h)
+            self.nav_headers.append(h)
             for it in items:
-                x = QListWidgetItem(it)
+                x = QListWidgetItem(icon(it, self.colors["muted"], self.colors["fg"]), it)
                 x.setData(Qt.UserRole, it)
+                x.setToolTip(it)
                 self.nav.addItem(x)
         self.nav.currentItemChanged.connect(self._nav_changed)
         sl.addWidget(self.nav, 1)
-        ver = QLabel(f"  v{dft.__version__} · evidence is opened read-only")
-        ver.setObjectName("Muted")
-        ver.setStyleSheet("padding: 8px; font-size: 11px;")
-        sl.addWidget(ver)
+        self.side_footer = QLabel(f"v{dft.__version__} · evidence is read-only")
+        self.side_footer.setObjectName("SideFooter")
+        self.side_footer.setWordWrap(True)
+        sl.addWidget(self.side_footer)
         root.addWidget(side)
         # main area
         main = QWidget()
@@ -89,30 +102,58 @@ class MainWindow(QMainWindow):
         ml.setSpacing(0)
         top = QWidget()
         top.setObjectName("TopBar")
+        top.setAttribute(Qt.WA_StyledBackground, True)
         tl = QHBoxLayout(top)
-        tl.setContentsMargins(18, 10, 18, 10)
+        tl.setContentsMargins(10, 8, 16, 8)
+        tl.setSpacing(10)
+        self.menu_btn = QToolButton()
+        self.menu_btn.setObjectName("IconButton")
+        self.menu_btn.setIcon(icon("menu", self.colors["fg"]))
+        self.menu_btn.setIconSize(QSize(20, 20))
+        self.menu_btn.setToolTip("Show / hide the menu labels")
+        self.menu_btn.clicked.connect(self._toggle_sidebar)
+        tl.addWidget(self.menu_btn, 0, Qt.AlignTop)
         tv = QVBoxLayout()
+        tv.setSpacing(1)
         self.page_title = QLabel()
         self.page_title.setObjectName("PageTitle")
         self.page_sub = QLabel()
         self.page_sub.setObjectName("Muted")
+        self.page_sub.setWordWrap(True)
+        for lab in (self.page_title, self.page_sub):
+            lab.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            lab.setMinimumWidth(40)
         tv.addWidget(self.page_title)
         tv.addWidget(self.page_sub)
         tl.addLayout(tv, 1)
-        tl.addWidget(QLabel("Investigation:"))
+        self.case_label = QLabel("Investigation")
+        self.case_label.setObjectName("Muted")
+        tl.addWidget(self.case_label)
         self.case_box = QComboBox()
-        self.case_box.setMinimumWidth(380)
+        self.case_box.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        self.case_box.setMinimumContentsLength(10)
+        self.case_box.setMaximumWidth(420)
+        self.case_box.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         self.case_box.activated.connect(self._case_selected)
         tl.addWidget(self.case_box)
         ml.addWidget(top)
+        accent = QWidget()
+        accent.setObjectName("AccentLine")
+        accent.setAttribute(Qt.WA_StyledBackground, True)
+        accent.setFixedHeight(2)
+        ml.addWidget(accent)
         self.stack = QStackedWidget()
+        self.stack.setMinimumSize(1, 1)
         ml.addWidget(self.stack, 1)
         root.addWidget(main, 1)
+        self._set_sidebar(False)
         self.setCentralWidget(central)
         # status bar
         self.task_label = QLabel("Ready")
+        self.task_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.task_bar = QProgressBar()
-        self.task_bar.setFixedWidth(240)
+        self.task_bar.setMaximumWidth(240)
+        self.task_bar.setMinimumWidth(60)
         self.task_bar.setVisible(False)
         self.cancel_btn = QPushButton("Cancel")
         self.cancel_btn.setVisible(False)
@@ -126,6 +167,7 @@ class MainWindow(QMainWindow):
         state.case_changed.connect(lambda *_: self._load_cases())
         state.data_changed.connect(lambda t: self._load_cases() if t == "cases" else None)
         self.pages = {}
+        self.wrappers = {}
         self._build_pages()
         self._load_cases()
         self._shortcuts()
@@ -157,8 +199,47 @@ class MainWindow(QMainWindow):
                     cls = NetworkWorkspace if cat == "network" else MemoryWorkspace if cat == "memory" else ModuleWorkspace
                     w = cls(self.state, self, name, cat, sub)
                 self.pages[name] = w
-                self.stack.addWidget(w)
+                sc = QScrollArea()                     # a page smaller than its content scrolls instead of
+                sc.setObjectName("PageScroll")          # forcing a minimum size on the whole window
+                sc.setWidgetResizable(True)
+                sc.setFrameShape(QFrame.NoFrame)
+                sc.setWidget(w)
+                self.wrappers[name] = sc
+                self.stack.addWidget(sc)
         self.category_page = {cat: name for name, (cat, _) in MODULE_PAGES.items()}
+
+    # ------------------------------------------------------------- sidebar
+    def _set_sidebar(self, collapsed: bool):
+        self.sidebar_collapsed = collapsed
+        for h in self.nav_headers:
+            h.setHidden(collapsed)
+        for i in range(self.nav.count()):
+            it = self.nav.item(i)
+            name = it.data(Qt.UserRole)
+            if name:
+                it.setText("" if collapsed else name)
+                it.setSizeHint(QSize(40, 36) if collapsed else QSize(180, 32))
+        self.side.setFixedWidth(64 if collapsed else 232)
+        self.brand.setText("◆" if collapsed else "◆  DFT WORKSTATION")
+        self.brand.setAlignment(Qt.AlignCenter if collapsed else Qt.AlignLeft | Qt.AlignVCenter)
+        self.side_footer.setVisible(not collapsed)
+
+    def _toggle_sidebar(self):
+        self._user_collapsed = not self.sidebar_collapsed
+        self._auto_collapsed = False
+        self._set_sidebar(self._user_collapsed)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        w = e.size().width()
+        if w < 900 and not self.sidebar_collapsed:
+            self._auto_collapsed = True
+            self._set_sidebar(True)
+        elif w >= 1050 and self.sidebar_collapsed and self._auto_collapsed and not self._user_collapsed:
+            self._auto_collapsed = False
+            self._set_sidebar(False)
+        self.case_label.setVisible(w >= 760)
+        self.page_sub.setVisible(w >= 640 and e.size().height() >= 420)
 
     def go(self, name: str):
         for i in range(self.nav.count()):
@@ -170,7 +251,7 @@ class MainWindow(QMainWindow):
         if not cur or not cur.data(Qt.UserRole):
             return
         w = self.pages[cur.data(Qt.UserRole)]
-        self.stack.setCurrentWidget(w)
+        self.stack.setCurrentWidget(self.wrappers[cur.data(Qt.UserRole)])
         self.page_title.setText(w.title)
         self.page_sub.setText(w.subtitle)
         try:
