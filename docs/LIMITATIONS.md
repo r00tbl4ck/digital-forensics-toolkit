@@ -22,6 +22,11 @@ DFT reports what it could and could not do; read the status, warnings and errors
     watch window is open and is detached cleanly when it closes. Programs with anti-debugging may notice.
   - Pointer scans keep at most 5,000 paths and 200,000 candidates per level; very large processes can need several GiB
     of RAM for the pointer map.
+  - *Find base address* gives the most likely chain, not a guarantee: only restarting the game proves a chain (use
+    *Keep all for a rescan after restart*, then *Rescan* in the pointer scanner). The game-code step needs the game to use
+    the value while it watches and confirms only the last offset; the heap-block check understands the glibc (Linux)
+    allocator only, so for Windows/Wine games it is skipped.
+  - *Re-attach automatically* matches by process name and, under `ptrace_scope=1`, can only open programs started from DFT.
   - Anti-cheat protected online games: do not use it there (bans, terms of service).
 
 - **Disassembler**

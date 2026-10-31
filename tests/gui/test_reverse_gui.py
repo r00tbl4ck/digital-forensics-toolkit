@@ -192,9 +192,67 @@ def test_memory_editor_page(gui, monkeypatch, tmp_path):
         assert mv.hex.item(0, 0).text() != ""
         mv.close()
         pump(0.3)
+        # --- find base address for a plain address entry, then use it for that entry
+        from dft.gui.workspaces.memedit import BaseFinderDialog, StructureDialog
+        from dft.re.cheat import Entry
+        plain = Entry("HP plain", "address", f"{player:X}")
+        me.table.entries.append(plain)
+        me.rebuild()
+        me.find_base(player, "int32", plain)
+        bf = next(x for x in me.findChildren(BaseFinderDialog))
+        bf.use_code.setChecked(False)
+        bf.validate_s.setValue(1)
+        bf.run()
+        wait()
+        assert bf.table.model.rowCount() >= 1 and bf.table.model.rows[0]["offsets"] == "8 0"
+        bf.table.view.selectRow(0)
+        bf.use()
+        assert plain.kind == "pointer" and plain.offsets == ["8", "0"] and me.engine.address(plain) == player
+        bf.close()
+        # --- dissect: gold is the field at +4 next to health
+        me.dissect(plain)
+        sd = next(x for x in me.findChildren(StructureDialog))
+        row = sd.rows.index(4)
+        assert sd.table.item(row, 3).text() == cmd("show")[1]
+        sd.add(4, "int32")
+        gold = me.table.entries[-1]
+        assert gold.kind == "pointer" and gold.offsets == ["8", "4"] and me.engine.read(gold) == int(cmd("show")[1])
+        sd.close()
+        # --- restart the program: table kept, pointers resolve in the new process; auto-save written
+        me.children_procs.append(g)
+        me.last_argv = [str(exe)]
+        me.restart_btn.setEnabled(True)
+        monkeypatch.setattr("dft.gui.workspaces.memedit.confirm", lambda *a, **k: True)
+        old_pid = g.pid
+        me.restart_program()
+        pump(1.5)
+        assert me.proc and me.proc.pid != old_pid
+        assert me.engine.read(plain) == 100 and me.engine.read(gold) == 31337
+        me._autosave()
+        from dft.core.config import data_home
+        assert (data_home() / "memedit" / "tables" / "game_target.dftct").exists()
+        newest = next(p for p in me.children_procs if p.pid == me.proc.pid)
+        # --- program ends and is started again outside the Restart button: re-attach automatically
+        newest.kill()
+        newest.wait()
+        pump(0.6)
+        assert me.proc is None
+        g2 = subprocess.Popen([str(exe)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+        me.children_procs.append(g2)
+        try:
+            for _ in range(40):
+                pump(0.1)
+                if me.proc and me.proc.pid == g2.pid:
+                    break
+            assert me.proc and me.proc.pid == g2.pid and me.engine.read(gold) == 31337
+        finally:
+            g2.kill()
+            g2.wait()
     finally:
-        g.kill()
-        g.wait()
+        for p in me.children_procs + [g]:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
     assert errors == []
 
 

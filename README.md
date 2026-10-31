@@ -104,6 +104,20 @@ Scan and edit the memory of a live program you own (page **Reverse engineering �
   after a restart of the program by new address or by value. Results can be saved and loaded.
 - **Find out what writes / accesses an address:** x86-64 hardware breakpoints (Linux, ptrace) list each instruction with
   its hit count and registers; one click turns an instruction into a NOP code patch.
+- **Find base address (one click):** select a value and click *Find base address*. DFT works out where its address comes
+  from — a static address inside the game plus pointer offsets — **without restarting the game**:
+  it checks whether the value is already static, watches which game instructions use it (the game's own code confirms the
+  field offset), searches pointer chains, keeps re-checking them for a few seconds while you play, and ranks the best one
+  first (chains that only work because two heap blocks happen to be adjacent are flagged). *Use for this entry* turns the
+  entry into that pointer.
+- **Dissect structure:** shows the memory around a value as int / float / pointer / text with live updates (changed values
+  in red), so neighbouring values (gold next to health) are one right-click away, with the same pointer path; double-click
+  a pointer to open what it points to.
+- **Restart program / re-attach automatically:** restart a game started from DFT with one button, or let DFT re-attach when a
+  program with the same name starts again. The table is kept and pointer entries resolve again by themselves.
+- **Auto-save:** the table is saved per program in DFT's data folder and loaded again the next time you attach to it
+  (entries start switched off).
+- **Shortcuts in the table:** Space toggles, Enter changes the value, Del deletes, Ctrl+C copies the address expression.
 - **Memory viewer:** live disassembly and editable hex of any address.
 - **Tables:** saved as `.dftct` (JSON). Cheat Engine `.CT` files can be imported and exported; their auto-assembler and Lua
   scripts are kept as text but **not executed**.

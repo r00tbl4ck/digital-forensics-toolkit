@@ -119,6 +119,7 @@ class ProcessDialog(QDialog):
         except (OSError, ValueError) as e:
             return error(self, str(e))
         self.page.children_procs.append(p)
+        self.page.last_argv = argv
         _audit(self.page.state, "memedit.program_started", {"argv": t, "pid": p.pid})
         self.pid = p.pid
         QTimer.singleShot(600, self.accept)
@@ -368,11 +369,12 @@ class MemoryViewer(QDialog):
         for r in range(16):
             row = data[r * 16:(r + 1) * 16]
             for c in range(16):
-                it = self.hex.item(r, c) or QTableWidgetItem()
                 txt = f"{row[c]:02X}" if c < len(row) else "??"
-                if it.text() != txt and self.hex.currentItem() is not it:
+                it = self.hex.item(r, c)
+                if it is None:
+                    self.hex.setItem(r, c, QTableWidgetItem(txt))
+                elif it.text() != txt and self.hex.currentItem() is not it:
                     it.setText(txt)
-                self.hex.setItem(r, c, it)
             asc = QTableWidgetItem("".join(chr(b) if 32 <= b < 127 else "." for b in row))
             asc.setFlags(Qt.ItemIsEnabled)
             self.hex.setItem(r, 16, asc)
@@ -645,6 +647,287 @@ class PointerScanDialog(QDialog):
         self.page.rebuild()
 
 
+class _LogBridge(QObject):
+    line = Signal(str)
+
+
+class BaseFinderDialog(QDialog):
+    """One click: find a base address / pointer chain for a value without restarting the program."""
+
+    def __init__(self, page, address: int, vtype: str = "int32", entry=None):
+        super().__init__(page)
+        from dft.re.memscan import TYPES
+        import numpy as np
+        self.page, self.address, self.vtype, self.entry = page, address, vtype, entry
+        self.size = np.dtype(TYPES[vtype]).itemsize if vtype in TYPES else 4
+        self.setAttribute(Qt.WA_DeleteOnClose)
+        self.setWindowTitle(f"Find base address of {address:X}")
+        self.resize(1050, 640)
+        lay = QVBoxLayout(self)
+        intro = QLabel("Finds where this value's address comes from (a static address inside the game plus pointer offsets), "
+                       "so your cheat table keeps working after the game restarts. <b>Keep the game running and keep playing "
+                       "while it works</b>: the game's own code confirms the right offset and the live check throws out "
+                       "chains that only work by chance.")
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+        self.use_code = QCheckBox("Ask the game's code (watch which instructions use the value)")
+        self.use_code.setChecked(True)
+        self.watch_s = QSpinBox()
+        self.watch_s.setRange(1, 60)
+        self.watch_s.setValue(5)
+        self.watch_s.setSuffix(" s")
+        self.validate_s = QSpinBox()
+        self.validate_s.setRange(0, 600)
+        self.validate_s.setValue(8)
+        self.validate_s.setSuffix(" s")
+        self.levels = QSpinBox()
+        self.levels.setRange(1, 7)
+        self.levels.setValue(5)
+        self.max_off = QLineEdit("1000")
+        self.max_off.setMaximumWidth(80)
+        lay.addLayout(hrow(self.use_code, self.watch_s, QLabel("  Live check"), self.validate_s, QLabel("  Max level"), self.levels,
+                           QLabel("  Max offset (hex)"), self.max_off, None))
+        self.go_btn = QPushButton("Find base address")
+        self.go_btn.setObjectName("Primary")
+        self.go_btn.clicked.connect(self.run)
+        lay.addLayout(hrow(self.go_btn, None))
+        split = QSplitter(Qt.Vertical)
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setFont(mono())
+        split.addWidget(self.log)
+        self.table = DataTable(columns=["base", "offsets", "levels", "confirmed_by_code", "live_checks", "score", "notes"])
+        self.table.view.doubleClicked.connect(lambda *_: self.use())
+        split.addWidget(self.table)
+        split.setSizes([170, 380])
+        lay.addWidget(split, 1)
+        self.use_btn = QPushButton("Use for this entry" if entry else "Add to cheat table")
+        self.use_btn.setObjectName("Primary")
+        self.use_btn.clicked.connect(self.use)
+        add = QPushButton("Add as new entry")
+        add.clicked.connect(lambda: self.use(new=True))
+        save = QPushButton("Keep all for a rescan after restart…")
+        save.setToolTip("Opens the pointer scanner with these chains: after restarting the game, use Rescan there to keep only "
+                        "the ones that still work")
+        save.clicked.connect(self.to_pointer_scanner)
+        lay.addLayout(hrow(None, save, add, self.use_btn) if entry else hrow(None, save, self.use_btn))
+        self.results = []
+        self.bridge = _LogBridge()
+        self.bridge.line.connect(self.log.appendPlainText)
+
+    def run(self):
+        try:
+            max_off = int(self.max_off.text(), 16)
+        except ValueError:
+            return error(self, "Max offset must be hexadecimal.")
+        from dft.re.basefinder import find_base
+        proc, a, ptr, size = self.page.proc, self.address, self.page.engine.table.ptr_size, self.size
+        watch = self.watch_s.value() if self.use_code.isChecked() else 0
+        val, lv, emit = self.validate_s.value(), self.levels.value(), self.bridge.line.emit
+        self.log.clear()
+
+        def work(progress=None, cancelled=None):
+            return find_base(proc, a, ptr, size, lv, max_off, watch, val, progress=progress, cancelled=cancelled, log=emit)
+
+        def done(res):
+            self.results = res
+            self.table.set_rows([{**r.row(), "_r": r} for r in res[:3000]])
+            if res:
+                self.table.view.selectRow(0)
+            else:
+                self.log.appendPlainText("No chain found. Try a higher max level / offset, or check the address still holds the value.")
+            _audit(self.page.state, "memedit.find_base", {"pid": proc.pid, "address": hex(a), "results": len(res)})
+        self.page.main.run_task(Task("Find base address", work), done)
+
+    def use(self, new=False):
+        r = self.table.current_row()
+        if not r:
+            return
+        res = r["_r"]
+        from dft.re.cheat import Entry
+        if res.path is None:
+            addr, offs, kind = res.expression, [], "address"
+        else:
+            addr, offs, kind = res.path.base_expr, [f"{o:X}" for o in res.path.offsets], "pointer"
+        if self.entry and not new:
+            self.entry.address, self.entry.offsets, self.entry.kind = addr, offs, kind
+            self.page.notify(f"{self.entry.description} now uses {res.expression}")
+        else:
+            desc = self.entry.description if self.entry else "No description"
+            self.page.table.entries.append(Entry(desc, kind, addr, offs, self.vtype))
+            self.page.notify(f"Added {res.expression}")
+        self.page.rebuild()
+        if self.page.engine and self.page.engine.address(self.entry or self.page.table.entries[-1]) != self.address:
+            error(self, "Warning: this chain no longer points to the original address (the game moved the value).")
+
+    def to_pointer_scanner(self):
+        if not self.results:
+            return
+        d = PointerScanDialog(self.page, self.address, self.vtype)
+        d.paths = [r.path for r in self.results if r.path is not None]
+        d._show()
+        d.show()
+
+
+class StructureDialog(QDialog):
+    """Dissect the memory around a value: neighbouring fields as int / float / pointer / text."""
+
+    TYPES = ["int32", "float", "int64", "double", "int16", "uint8", "string"]
+
+    def __init__(self, page, address_expr: str, offsets: list[int] | None = None, vtype="int32", title=""):
+        super().__init__(page)
+        self.page = page
+        self.expr, self.offsets = address_expr, list(offsets or [])
+        self.setAttribute(Qt.WA_DeleteOnClose)
+        self.setWindowTitle(f"Dissect structure - {title or self.spec_text()}")
+        self.resize(1050, 700)
+        lay = QVBoxLayout(self)
+        self.before = QSpinBox()
+        self.before.setRange(0, 0x1000)
+        self.before.setSingleStep(0x10)
+        self.before.setValue(0x40)
+        self.before.setDisplayIntegerBase(16)
+        self.after = QSpinBox()
+        self.after.setRange(0x10, 0x4000)
+        self.after.setSingleStep(0x40)
+        self.after.setValue(0x100)
+        self.after.setDisplayIntegerBase(16)
+        self.step = QComboBox()
+        self.step.addItems(["4", "8"])
+        self.info = QLabel()
+        self.info.setObjectName("Muted")
+        for w in (self.before, self.after):
+            w.valueChanged.connect(self.refresh)
+        self.step.currentTextChanged.connect(self.refresh)
+        lay.addLayout(hrow(QLabel("Show before (hex)"), self.before, QLabel("after (hex)"), self.after, QLabel("step"), self.step,
+                           1, self.info))
+        tip = QLabel("Values next to yours often belong to the same object (gold next to health). Right-click a row to add it to "
+                     "the table with the same base and pointer path; double-click a pointer to open what it points to.")
+        tip.setWordWrap(True)
+        tip.setObjectName("Muted")
+        lay.addWidget(tip)
+        self.table = QTableWidget(0, 7)
+        self.table.setHorizontalHeaderLabels(["offset", "address", "hex", "int32", "float", "int64 / pointer", "text"])
+        self.table.setFont(mono())
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._menu)
+        self.table.cellDoubleClicked.connect(lambda r, c: self._follow(r))
+        lay.addWidget(self.table, 1)
+        self.rows: list[int] = []
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start(500)
+        self.refresh()
+
+    def spec_text(self):
+        return self.expr + "".join(f" -> {o:+X}" for o in self.offsets)
+
+    def _entry_spec(self, rel: int):
+        """(address expression, offsets) of the field at ``rel`` from the dissected address."""
+        if self.offsets:
+            return self.expr, self.offsets[:-1] + [self.offsets[-1] + rel]
+        return (f"{self.expr}{rel:+X}" if rel else self.expr), []
+
+    def _base(self):
+        from dft.re.cheat import Entry
+        e = Entry(kind="pointer" if self.offsets else "address", address=self.expr, offsets=[f"{o:X}" for o in self.offsets])
+        return self.page.engine.address(e) if self.page.engine else None
+
+    def refresh(self, *_):
+        import struct
+        base = self._base()
+        if base is None:
+            self.info.setText("<span style='color:#ef4444'>address cannot be resolved</span>")
+            return
+        self.info.setText(f"{self.spec_text()} = {base:X}")
+        step = int(self.step.currentText())
+        start = base - self.before.value()
+        start -= start % step
+        n = (base + self.after.value()) - start
+        data = self.page.proc.read(start, n) or b""
+        rels = [start + i - base for i in range(0, len(data) - step + 1, step)]
+        if rels != self.rows:
+            self.rows = rels
+            self.table.setRowCount(len(rels))
+        for row, rel in enumerate(rels):
+            i = rel + base - start
+            b = data[i:i + 8].ljust(8, b"\0")
+            i32, f32 = struct.unpack_from("<i", b)[0], struct.unpack_from("<f", b)[0]
+            q = struct.unpack_from("<Q", b)[0]
+            ptr = ""
+            if step == 8 or rel % 8 == 0:
+                ptr = self._describe_ptr(q)
+            ftxt = f"{f32:.6g}" if abs(f32) < 1e12 and (f32 == 0 or abs(f32) > 1e-6) else ""
+            txt = "".join(chr(c) if 32 <= c < 127 else "." for c in b[:step])
+            vals = (f"{rel:+X}", f"{base + rel:X}", b[:step].hex(" "), str(i32), ftxt, ptr or (str(q) if step == 8 else ""), txt)
+            for c, v in enumerate(vals):
+                it = self.table.item(row, c)
+                if it is None:
+                    it = QTableWidgetItem(v)
+                    self.table.setItem(row, c, it)
+                elif it.text() != v:
+                    it.setText(v)
+                    if c in (3, 4, 5):
+                        it.setForeground(QBrush(QColor("#ef4444")))      # changed since the last refresh
+                else:
+                    if c in (3, 4, 5):
+                        it.setForeground(QBrush())
+            if rel == 0:
+                for c in range(7):
+                    self.table.item(row, c).setBackground(QBrush(QColor(96, 165, 250, 60)))
+
+    def _describe_ptr(self, v: int) -> str:
+        if v < 0x10000:
+            return ""
+        for r in self.page.proc.regions():
+            if r.start <= v < r.end:
+                return f"→ {self.page.fmt_addr(v)}" + ("" if any(m.base <= v < m.end for m in self.page.mods)
+                                                       else f"  ({r.path or 'heap/anon'})")
+        return ""
+
+    def _rel(self, row):
+        return self.rows[row] if 0 <= row < len(self.rows) else None
+
+    def _menu(self, pos):
+        row = self.table.rowAt(pos.y())
+        rel = self._rel(row)
+        if rel is None:
+            return
+        m = QMenu(self)
+        for t in self.TYPES:
+            m.addAction(f"Add to cheat table as {t}", lambda t=t: self.add(rel, t))
+        m.addSeparator()
+        ptr = self.table.item(row, 5).text().startswith("→")
+        a = m.addAction("Open what this points to", lambda: self._follow(row))
+        a.setEnabled(ptr)
+        m.addAction("Find base address of this field…", lambda: self.page.find_base(self._base() + rel, "int32"))
+        m.exec(self.table.viewport().mapToGlobal(pos))
+
+    def add(self, rel, vtype):
+        from dft.re.cheat import Entry
+        expr, offs = self._entry_spec(rel)
+        e = Entry(f"Field {rel:+X}", "pointer" if offs else "address", expr, [f"{o:X}" for o in offs], vtype,
+                  length=16 if vtype == "string" else 16)
+        self.page.table.entries.append(e)
+        self.page.rebuild()
+        self.page.notify(f"Added field {rel:+X} ({vtype})")
+
+    def _follow(self, row):
+        rel = self._rel(row)
+        if rel is None or not self.table.item(row, 5).text().startswith("→"):
+            return
+        expr, offs = self._entry_spec(rel)
+        StructureDialog(self.page, expr, offs + [0]).show()
+
+    def closeEvent(self, e):
+        self.timer.stop()
+        super().closeEvent(e)
+
+
 # ======================================================================== page
 class _Bridge(QObject):
     activated = Signal(str)
@@ -665,6 +948,9 @@ class MemoryEditorWorkspace(Workspace):
         self.table = CheatTable()
         self.table_path: str | None = None
         self.children_procs = []
+        self.last_argv: list[str] | None = None
+        self.last_comm: str | None = None
+        self._autoattach_tick = 0
         self.mods = []
         self.items: dict[str, QTreeWidgetItem] = {}
         self.shortcuts: list[QShortcut] = []
@@ -685,7 +971,19 @@ class MemoryEditorWorkspace(Workspace):
         b_exp = QPushButton("Export .CT…")
         b_exp.setToolTip("Save in Cheat Engine's .CT format (code patches become simple auto-assembler scripts)")
         b_exp.clicked.connect(self.export_ct)
-        lay.addLayout(hrow(self.proc_label, 1, sel, b_open, b_save, b_exp))
+        self.restart_btn = QPushButton("Restart program")
+        self.restart_btn.setToolTip("Restart the program DFT started and re-attach, keeping the cheat table")
+        self.restart_btn.clicked.connect(self.restart_program)
+        self.restart_btn.setEnabled(False)
+        self.auto_attach = QCheckBox("Re-attach automatically")
+        self.auto_attach.setChecked(True)
+        self.auto_attach.setToolTip("When the program ends, wait for a process with the same name and attach to it again; "
+                                    "pointer entries resolve again by themselves")
+        self.autosave = QCheckBox("Auto-save table")
+        self.autosave.setChecked(True)
+        self.autosave.setToolTip("Saves the table per program in DFT's data folder and loads it again the next time you "
+                                 "attach to a program with the same name")
+        lay.addLayout(hrow(self.proc_label, 1, self.auto_attach, self.autosave, sel, self.restart_btn, b_open, b_save, b_exp))
         # ---- scan area
         split = QSplitter(Qt.Vertical)
         top = QSplitter()
@@ -775,6 +1073,13 @@ class MemoryEditorWorkspace(Workspace):
         b_grp.clicked.connect(self.add_group)
         b_mem = QPushButton("Memory view")
         b_mem.clicked.connect(lambda: self.memory_view(self._selected_address() or 0))
+        b_base = QPushButton("Find base address")
+        b_base.setObjectName("Primary")
+        b_base.setToolTip("Select an entry, then click: finds a static base + pointer offsets so it survives restarts")
+        b_base.clicked.connect(self.find_base_selected)
+        b_dis = QPushButton("Dissect structure")
+        b_dis.setToolTip("Show the memory around the selected entry as fields (find gold next to health, etc.)")
+        b_dis.clicked.connect(self.dissect_selected)
         b_ptr = QPushButton("Pointer scanner")
         b_ptr.clicked.connect(lambda: self.pointer_scan())
         self.hk_label = QLabel("Hotkeys: only while DFT has focus")
@@ -783,7 +1088,7 @@ class MemoryEditorWorkspace(Workspace):
         self.hk_btn.setToolTip("Registers the table's hotkeys with the desktop (KDE/GNOME ask you to confirm them) "
                                "so they also work while the game has focus.")
         self.hk_btn.clicked.connect(self.enable_portal)
-        tl.addLayout(hrow(b_add, b_grp, b_mem, b_ptr, 1, self.hk_label, self.hk_btn))
+        tl.addLayout(hrow(b_add, b_grp, b_base, b_dis, b_mem, b_ptr, 1, self.hk_label, self.hk_btn))
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["Active", "Description", "Address", "Type", "Value", "Hotkeys"])
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
@@ -804,6 +1109,21 @@ class MemoryEditorWorkspace(Workspace):
         del_act.setShortcut(QKeySequence.Delete)
         del_act.triggered.connect(self.delete_selected)
         self.tree.addAction(del_act)
+        sp = QAction(self.tree)
+        sp.setShortcut(QKeySequence(Qt.Key_Space))
+        sp.triggered.connect(self._toggle_selected)
+        self.tree.addAction(sp)
+        ent = QAction(self.tree)
+        ent.setShortcuts([QKeySequence(Qt.Key_Return), QKeySequence(Qt.Key_Enter)])
+        ent.triggered.connect(lambda: self.change_values(self._selected_entries()))
+        self.tree.addAction(ent)
+        cp = QAction(self.tree)
+        cp.setShortcut(QKeySequence.Copy)
+        cp.triggered.connect(self._copy_selected)
+        self.tree.addAction(cp)
+        self.save_timer = QTimer(self)
+        self.save_timer.setSingleShot(True)
+        self.save_timer.timeout.connect(self._autosave)
         self._type_changed()
         self._update_buttons()
         self.freeze_timer = QTimer(self)
@@ -864,7 +1184,7 @@ class MemoryEditorWorkspace(Workspace):
         if d.exec() and d.pid:
             self.attach(d.pid)
 
-    def attach(self, pid: int):
+    def attach(self, pid: int, quiet: bool = False):
         from dft.re.cheat import CheatEngine, process_ptr_size
         from dft.re.memscan import modules, open_process
         try:
@@ -873,27 +1193,44 @@ class MemoryEditorWorkspace(Workspace):
             if proc.read(next(r.start for r in proc.regions() if r.readable), 1) is None:
                 raise PermissionError("memory not readable")
         except Exception as e:
+            if quiet:
+                return False
             from dft.re.memscan import access_hint
             return error(self, f"Cannot open PID {pid}: {e}", access_hint())
         if self.proc:
             self.proc.close()
         self.proc = proc
-        self.table.ptr_size = process_ptr_size(proc)
+        ptr = process_ptr_size(proc)
         name = open(f"/proc/{pid}/comm").read().strip() if os.name != "nt" else str(pid)
         exe = next((m.name for m in modules(proc) if m.name.lower().endswith(".exe")), None)
+        same = self.table.process in (exe, name) and bool(self.table.entries)
+        if not same:
+            self._autosave()
+            if self.autosave.isChecked():
+                self._autoload(exe or name)
+        for e, _ in self.table.walk():
+            if e.kind == "patch":
+                e.active = False                # a new process has the original code again
         self.table.process = exe or name
+        self.table.ptr_size = ptr
+        self.last_comm = name
         self.engine = CheatEngine(proc, self.table)
         self.mods = modules(proc)
         self.proc_label.setText(f"<b>{escape(exe or name)}</b> · PID {pid} · {self.table.ptr_size * 8}-bit")
         _audit(self.state, "memedit.attached", {"pid": pid, "name": exe or name})
+        self.restart_btn.setEnabled(bool(self.last_argv) and any(p.pid == pid for p in self.children_procs))
         self.new_scan()
         self.rebuild()
+        if same and quiet:
+            self.notify(f"Re-attached to {exe or name} (PID {pid}); pointer entries resolve again")
+        return True
 
     def _alive(self) -> bool:
         if not self.proc:
             return False
         if os.name != "nt" and not os.path.exists(f"/proc/{self.proc.pid}"):
-            self.proc_label.setText(self.proc_label.text().split(" · ")[0] + " · <span style='color:#ef4444'>process ended</span>")
+            self.proc_label.setText(self.proc_label.text().split(" · ")[0] + " · <span style='color:#ef4444'>process ended</span>"
+                                    + (" · waiting for it to start again…" if self.auto_attach.isChecked() else ""))
             self.proc.close()
             self.proc = self.engine = self.scanner = None
             self._update_buttons()
@@ -1027,6 +1364,8 @@ class MemoryEditorWorkspace(Workspace):
         m.addAction("Browse this memory region", lambda: self.memory_view(r["_a"]))
         m.addAction("Find out what writes to this address", lambda: self.watch(r["_a"], "write", self.scanner.vtype))
         m.addAction("Find out what accesses this address", lambda: self.watch(r["_a"], "access", self.scanner.vtype))
+        m.addAction("Find base address (survives restarts)…", lambda: self.find_base(r["_a"], self.scanner.vtype))
+        m.addAction("Dissect structure here…", lambda: StructureDialog(self, self._expr(r["_a"]), [], self.scanner.vtype).show())
         m.addAction("Pointer scan for this address", lambda: self.pointer_scan(r["_a"], self.scanner.vtype))
         m.exec(self.results.view.viewport().mapToGlobal(pos))
 
@@ -1068,8 +1407,14 @@ class MemoryEditorWorkspace(Workspace):
         self.tree.blockSignals(False)
         self._view_tick(force=True)
         self._register_hotkeys()
+        if self.autosave.isChecked():
+            self.save_timer.start(1000)
 
     def _view_tick(self, force=False):
+        if self.proc is None and self.last_comm and self.auto_attach.isChecked():
+            self._autoattach_tick += 1
+            if self._autoattach_tick % 3 == 0:
+                self._try_reattach()
         if not force and not self.isVisible():
             return
         if self.scanner and self.isVisible() and not force:
@@ -1200,6 +1545,10 @@ class MemoryEditorWorkspace(Workspace):
                     m.addAction("Find out what writes to this address", lambda: self.watch(a, "write", e.vtype))
                     m.addAction("Find out what accesses this address", lambda: self.watch(a, "access", e.vtype))
                     m.addAction("Pointer scan for this address", lambda: self.pointer_scan(a, e.vtype))
+                    m.addAction("Find base address (survives restarts)…", lambda: self.find_base(a, e.vtype, e))
+                    m.addAction("Dissect structure here…", lambda: self.dissect(e))
+                    m.addAction("Copy address", lambda: self._clip(f"{a:X}"))
+                    m.addAction("Copy as expression", lambda: self._clip(self._entry_expr(e)))
                     m.addSeparator()
             if e.kind == "patch" and self.engine:
                 a = self.engine.address(e)
@@ -1438,6 +1787,129 @@ class MemoryEditorWorkspace(Workspace):
             return error(self, "Select a process first.")
         PointerScanDialog(self, address, vtype).show()
 
+    def find_base(self, address: int, vtype: str = "int32", entry=None):
+        if not self.engine:
+            return error(self, "Select a process first.")
+        BaseFinderDialog(self, address, vtype, entry).show()
+
+    def find_base_selected(self):
+        e = self._entry(self.tree.currentItem())
+        if not e or e.kind not in ("address", "pointer"):
+            r = self.results.current_row() if self.scanner else None
+            if r:
+                return self.find_base(r["_a"], self.scanner.vtype)
+            return error(self, "Select a value in the cheat table (or a scan result) first.")
+        a = self.engine.address(e) if self.engine else None
+        if a is None:
+            return error(self, "This entry's address cannot be resolved right now.")
+        self.find_base(a, e.vtype, e)
+
+    def dissect(self, e):
+        offs = [int(o, 16) if isinstance(o, str) else int(o) for o in e.offsets] if e.kind == "pointer" else []
+        StructureDialog(self, e.address, offs, e.vtype, e.description).show()
+
+    def dissect_selected(self):
+        if not self.engine:
+            return error(self, "Select a process first.")
+        e = self._entry(self.tree.currentItem())
+        if e and e.kind in ("address", "pointer"):
+            return self.dissect(e)
+        r = self.results.current_row() if self.scanner else None
+        if r:
+            return StructureDialog(self, self._expr(r["_a"]), [], self.scanner.vtype).show()
+        error(self, "Select a value in the cheat table (or a scan result) first.")
+
+    def _entry_expr(self, e) -> str:
+        if e.kind != "pointer":
+            return e.address
+        expr = e.address
+        for o in e.offsets:
+            expr = f"[{expr}]+{o}"
+        return expr
+
+    def _clip(self, text):
+        from PySide6.QtWidgets import QApplication
+        QApplication.clipboard().setText(text)
+        self.notify(f"Copied {text}")
+
+    def _copy_selected(self):
+        sel = [e for e in self._selected_entries() if e.kind in ("address", "pointer")]
+        if sel:
+            self._clip("\n".join(self._entry_expr(e) for e in sel))
+
+    def _toggle_selected(self):
+        from dft.re.cheat import CheatError
+        if not self.engine:
+            return
+        for e in self._selected_entries():
+            if e.kind == "unsupported_script":
+                continue
+            try:
+                self.engine.set_active(e, not e.active)
+            except (CheatError, OSError) as ex:
+                self.notify(f"{e.description}: {ex}")
+        self.rebuild()
+
+    # ------------------------------------------------------------------ restart / re-attach / auto-save
+    def restart_program(self):
+        if not self.last_argv:
+            return error(self, "Restart works for programs started with Select process → Start program….")
+        if self.proc and os.path.exists(f"/proc/{self.proc.pid}") and not confirm(
+                self, "Restart program", "Close the running program and start it again? Unsaved progress in it is lost."):
+            return
+        for p in self.children_procs:
+            if p.poll() is None and (not self.proc or p.pid == self.proc.pid):
+                p.terminate()
+                try:
+                    p.wait(5)
+                except Exception:
+                    p.kill()
+        from dft.re.memscan import start_program
+        try:
+            p = start_program(self.last_argv)
+        except OSError as e:
+            return error(self, str(e))
+        self.children_procs.append(p)
+        _audit(self.state, "memedit.program_started", {"argv": " ".join(self.last_argv), "pid": p.pid, "restart": True})
+        QTimer.singleShot(700, lambda: self.attach(p.pid, quiet=True) or self.notify("Program restarted; attach when ready"))
+
+    def _try_reattach(self):
+        from dft.re.memscan import list_processes
+        dead = {p.pid for p in self.children_procs if p.poll() is not None}
+        for p in sorted(list_processes(), key=lambda p: -p["pid"]):
+            if p["name"] == self.last_comm and p["user_owned"] and p["pid"] not in dead:
+                if self.attach(p["pid"], quiet=True):
+                    return
+
+    def _table_store(self, name: str) -> Path:
+        from dft.core.config import data_home
+        safe = re.sub(r"[^A-Za-z0-9._-]+", "_", name)[:80] or "table"
+        d = data_home() / "memedit" / "tables"
+        d.mkdir(parents=True, exist_ok=True)
+        return d / f"{safe}.dftct"
+
+    def _autosave(self):
+        if not self.autosave.isChecked() or not self.table.process or not self.table.entries:
+            return
+        try:
+            self.table.save(self._table_store(self.table.process))
+        except OSError:
+            pass
+
+    def _autoload(self, name: str):
+        from dft.re.cheat import CheatError, CheatTable
+        p = self._table_store(name)
+        if self.table.entries or not p.exists():
+            return
+        try:
+            t = CheatTable.load(p)
+        except (CheatError, OSError, ValueError):
+            return
+        for e, _ in t.walk():
+            e.active = False                    # never apply freezes/patches from a previous session by itself
+        self.table = t
+        self.notify(f"Loaded your saved table for {name} ({sum(1 for _ in t.walk())} entries)")
+
     # ------------------------------------------------------------------ files
     def open_table(self):
         p, _ = QFileDialog.getOpenFileName(self, "Open cheat table", str(Path.home()), TABLE_FILTER)
@@ -1538,6 +2010,7 @@ class MemoryEditorWorkspace(Workspace):
         self.hk_label.setText(f"Hotkeys: {msg}")
 
     def closeEvent(self, e):
+        self._autosave()
         if self.portal:
             self.portal.close()
         for p in self.children_procs:

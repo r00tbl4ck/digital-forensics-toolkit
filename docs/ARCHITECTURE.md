@@ -74,6 +74,7 @@
 | `memscan.py` | Process memory scanner (Linux `/proc/<pid>/mem`, Windows `ReadProcessMemory`) |
 | `cheat.py` | Cheat table engine: address expressions, pointers, freeze, code patches, hotkey actions, `.dftct` and CE `.CT` |
 | `pointerscan.py` | Pointer map, backwards pointer-path search, rescan |
+| `basefinder.py` | One-click base address: static check, code-guided offset, pointer search, live validation, ranking |
 | `watch.py` | "Find what writes/accesses" with x86-64 debug registers over ptrace |
 | `hotkeys.py` | System-wide hotkeys via the XDG GlobalShortcuts portal (jeepney) |
 

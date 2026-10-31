@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 typedef struct { int health; int gold; float speed; double score; char name[16]; } Player;
 typedef struct { int level; int pad; Player *player; } World;
@@ -25,13 +26,15 @@ int main(void) {
     printf("%p %p %p %p\n", (void *)&g_world, (void *)g_world, (void *)p, (void *)&take_damage);
     fflush(stdout);
     char line[64];
+    int quit = 0;
     while (fgets(line, sizeof line, stdin)) {
         if (!strncmp(line, "hit", 3)) take_damage(p, 7);
         else if (!strncmp(line, "gold", 4)) add_gold(p, 100);
         else if (!strncmp(line, "heal", 4)) p->health = 100;
-        else if (!strncmp(line, "quit", 4)) break;
+        else if (!strncmp(line, "quit", 4)) { quit = 1; break; }
         printf("%d %d %.2f %s\n", p->health, p->gold, p->speed, p->name);
         fflush(stdout);
     }
+    while (!quit) pause();       /* no input (started without a console): keep running like a real game */
     return 0;
 }

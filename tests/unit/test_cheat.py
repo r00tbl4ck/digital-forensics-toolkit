@@ -231,3 +231,36 @@ def test_find_what_writes_with_hardware_breakpoint(game):
     assert dmg and dmg[0].count == 2 and "[" in dmg[0].instruction, [h.row() for h in hits]
     assert sum(h.count for h in hits) == 3                # two hits + one heal
     assert g.cmd("hit")[0] == "93"                        # detached cleanly: the game keeps running (100 - 7)
+
+
+def test_find_base_address_without_restart(game):
+    import threading
+    import time
+    from dft.re.basefinder import find_base
+    from dft.re.memscan import modules
+    g, proc = game
+    off = g.g_world - next(m for m in modules(proc) if m.name == "game_target").base
+    stop = threading.Event()
+
+    def play():                                   # the "player" keeps using health while the finder watches
+        while not stop.is_set():
+            g.cmd("hit")
+            g.cmd("heal")
+            time.sleep(0.1)
+    t = threading.Thread(target=play, daemon=True)
+    t.start()
+    try:
+        res = find_base(proc, g.health, 8, 4, max_level=4, watch_seconds=1.0, validate_seconds=0.5)
+    finally:
+        stop.set()
+        t.join()
+    best = res[0]
+    assert (best.module, best.offset, best.path.offsets) == ("game_target", off, [8, 0])
+    assert best.code_confirmed and best.checks > 0
+    # gold: no code help; the heap-adjacency chain [g_world]+24 must not win
+    gold = find_base(proc, g.health + 4, 8, 4, max_level=4, validate_seconds=0)
+    assert gold[0].path.offsets == [8, 4]
+    assert any("heap block" in "".join(r.notes) for r in gold)
+    # a value stored in the executable itself is reported as static
+    st = find_base(proc, g.g_world, 8, 8)
+    assert st[0].path is None and st[0].expression == f'"game_target"+{off:X}'
