@@ -27,7 +27,7 @@ DEFAULT_SETTINGS = {
     "ti_virustotal_api_key": "",
     "ti_abuseipdb_api_key": "",
     "ti_otx_api_key": "",
-    "theme": "dark",
+    "theme": "terminal",
     # reverse engineering / dynamic analysis
     "ghidra_install_dir": "",
     "vm_libvirt_uri": "qemu:///system",

@@ -241,7 +241,7 @@ class NetworkWorkspace(ModuleWorkspace):
             w = self.viz_lay.takeAt(0).widget()
             if w:
                 w.deleteLater()
-        theme = self.state.settings().get("theme", "dark")
+        theme = self.state.settings().get("theme", "terminal")
         pd = res.table("protocol_distribution")
         if pd and pd.rows:
             from dft.reporting.charts import PALETTE

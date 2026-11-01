@@ -129,7 +129,7 @@ class TimelineWorkspace(Workspace):
         hist = self.tl.histogram(cid, **ff)
         if not hist:
             return
-        theme = self.state.settings().get("theme", "dark")
+        theme = self.state.settings().get("theme", "terminal")
         hist = hist[-120:]
         bs = QBarSet("events")
         bs.setColor(QColor(colors(theme)["accent"]))

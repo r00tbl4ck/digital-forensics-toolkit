@@ -229,12 +229,31 @@ def _diamond(p):
     p.drawPath(path)
 
 
+def _popout(p):
+    path = QPainterPath()
+    path.moveTo(10, 5); path.lineTo(5, 5); path.lineTo(5, 19); path.lineTo(19, 19); path.lineTo(19, 14)
+    p.drawPath(path)
+    p.drawLine(QPointF(12, 12), QPointF(19.5, 4.5))
+    path = QPainterPath()
+    path.moveTo(14, 4.5); path.lineTo(19.5, 4.5); path.lineTo(19.5, 10)
+    p.drawPath(path)
+
+
+def _dock(p):
+    p.drawRoundedRect(QRectF(4, 4, 16, 16), 2, 2)
+    p.drawLine(QPointF(9.5, 4), QPointF(9.5, 20))
+    path = QPainterPath()
+    path.moveTo(16.5, 9); path.lineTo(13, 12); path.lineTo(16.5, 15)
+    p.drawPath(path)
+
+
 DRAW = {
     "Dashboard": _house, "Investigations": _folder, "Evidence": _box, "Timeline": _clock, "IOC manager": _flag, "Search": _search,
     "Reports": _report, "File system": _doc, "Disk": _disk, "Memory": _chip, "Malware": _bug, "Network": _network, "Images": _image,
     "Documents": _doc, "Windows": _windows, "Linux": _terminal, "Browser": _globe, "Mobile": _phone, "Threat intel": _shield,
     "Hex viewer": _hex, "Disassembler": _code, "Dynamic analysis": _play, "Debugger": _step, "Memory editor": _sliders,
     "Batch processing": _layers, "Plugin manager": _plug, "Settings": _gear, "Activity log": _list, "menu": _menu, "logo": _diamond,
+    "popout": _popout, "dock": _dock,
 }
 
 

@@ -37,7 +37,7 @@ class Workspace(QWidget):
         pass
 
     def notify(self, msg, level="info"):
-        self.main.toast(msg, level)
+        self.main.toast(msg, level, self.window())
 
     @staticmethod
     def no_case_label(text="Select or create an investigation first (Investigations page or the case selector above)."):

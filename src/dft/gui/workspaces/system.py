@@ -239,7 +239,7 @@ class SettingsWorkspace(Workspace):
 
     FIELDS = [
         ("Investigator", [("investigator_name", "Investigator name", "str"), ("investigator_org", "Organization", "str"),
-                          ("default_timezone", "Default display timezone", "str"), ("theme", "Theme (restart to apply)", ["dark", "light"])]),
+                          ("default_timezone", "Default display timezone", "str"), ("theme", "Theme (restart to apply)", ["terminal", "dark", "light"])]),
         ("Evidence handling", [("copy_threshold_bytes", "Copy files up to (MiB); larger files are referenced read-only in place", "mib")]),
         ("Parser sandbox", [("sandbox_parsers", "Run parsers in sandbox process", "bool"), ("sandbox_memory_limit_mb", "Memory limit (MB)", "int"),
                             ("sandbox_cpu_seconds", "CPU time limit (s)", "int"), ("max_table_rows", "Max rows per result table", "int")]),

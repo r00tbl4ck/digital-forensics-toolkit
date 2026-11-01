@@ -277,7 +277,7 @@ class DisassemblerWorkspace(Workspace):
         self.history: list[int] = []
         self.line_insn: dict[int, object] = {}
         self.ghidra_meta = None
-        theme = state.settings().get("theme", "dark")
+        theme = state.settings().get("theme", "terminal")
         lay = vbox(self)
         self.sample = SampleSelector(state)
         go = QPushButton("Analyze")
@@ -1174,7 +1174,7 @@ class DebuggerWorkspace(Workspace):
         self.asm.setReadOnly(True)
         self.asm.setFont(mono())
         self.asm.setLineWrapMode(QPlainTextEdit.NoWrap)
-        AsmHighlighter(self.asm.document(), state.settings().get("theme", "dark"))
+        AsmHighlighter(self.asm.document(), state.settings().get("theme", "terminal"))
         cw.addWidget(self.asm)
         mw = QWidget()
         ml = QVBoxLayout(mw)

@@ -166,7 +166,7 @@ class HexWorkspace(Workspace):
 
     def __init__(self, state, main):
         super().__init__(state, main)
-        theme = state.settings().get("theme", "dark")
+        theme = state.settings().get("theme", "terminal")
         lay = vbox(self)
         top = QHBoxLayout()
         self.path = PathEdit()

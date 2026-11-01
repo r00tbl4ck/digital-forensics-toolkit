@@ -11,11 +11,21 @@ LIGHT = {"bg": "#eef2f8", "panel": "#ffffff", "panel2": "#f4f7fc", "panel3": "#e
          "fg": "#0f172a", "muted": "#5a6a82", "accent": "#4f46e5", "accent2": "#7c3aed", "grad1": "#0284c7", "grad2": "#7c3aed",
          "sel": "#e0e7ff", "sel_a": "rgba(79, 70, 229, 0.16)", "sel_b": "rgba(124, 58, 237, 0.04)",
          "danger": "#e11d48", "ok": "#16a34a", "warn": "#d97706", "on_accent": "#ffffff"}
+TERMINAL = {"bg": "#030604", "panel": "#060b07", "panel2": "#0a130d", "panel3": "#0f1d14", "line": "#14301c", "line2": "#1e4a2b",
+            "fg": "#c3f2d0", "muted": "#5b8a69", "accent": "#3ddc73", "accent2": "#2ee6c5", "grad1": "#2fca62", "grad2": "#14b393",
+            "sel": "#0e2818", "sel_a": "rgba(61, 220, 115, 0.17)", "sel_b": "rgba(46, 230, 197, 0.03)",
+            "danger": "#ff5f56", "ok": "#3ddc73", "warn": "#e5c07b", "on_accent": "#02140a"}
+THEMES = {"terminal": TERMINAL, "dark": DARK, "light": LIGHT}
+MONO = '"JetBrains Mono", "Hack Nerd Font", "Hack", "Fira Code", "Cascadia Code", "Noto Sans Mono", "DejaVu Sans Mono", monospace'
 SEVERITY = {"critical": "#dc2626", "high": "#ea580c", "medium": "#d97706", "low": "#3b82f6", "info": "#64748b"}
 
 
 def colors(name: str) -> dict:
-    return LIGHT if name == "light" else DARK
+    return THEMES.get(name, TERMINAL)
+
+
+def is_terminal(name: str) -> bool:
+    return colors(name) is TERMINAL
 
 
 def _indicators(c: dict) -> dict:
@@ -26,21 +36,21 @@ def _indicators(c: dict) -> dict:
     d.mkdir(parents=True, exist_ok=True)
     g = (f'<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="{c['grad1']}"/>'
          f'<stop offset="1" stop-color="{c['grad2']}"/></linearGradient></defs>')
-    tick = '<path d="M4.5 9.2 7.6 12.2 13.5 5.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>'
+    tick = f'<path d="M4.5 9.2 7.6 12.2 13.5 5.8" fill="none" stroke="{c['on_accent']}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>'
     svgs = {
         "cb_off": f'<rect x="1" y="1" width="16" height="16" rx="4.5" fill="{c['panel2']}" stroke="{c['line2']}" stroke-width="1.5"/>',
         "cb_off_hover": f'<rect x="1" y="1" width="16" height="16" rx="4.5" fill="{c['panel3']}" stroke="{c['accent']}" stroke-width="1.5"/>',
         "cb_on": f'{g}<rect x="1" y="1" width="16" height="16" rx="4.5" fill="url(#g)"/>{tick}',
         "cb_dis": f'<rect x="1" y="1" width="16" height="16" rx="4.5" fill="{c['panel']}" stroke="{c['line']}" stroke-width="1.5"/>',
         "cb_on_dis": f'<rect x="1" y="1" width="16" height="16" rx="4.5" fill="{c['line2']}"/>{tick}',
-        "cb_part": f'{g}<rect x="1" y="1" width="16" height="16" rx="4.5" fill="url(#g)"/><path d="M5 9h8" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/>',
+        "cb_part": f'{g}<rect x="1" y="1" width="16" height="16" rx="4.5" fill="url(#g)"/><path d="M5 9h8" stroke="{c['on_accent']}" stroke-width="2.2" stroke-linecap="round"/>',
         "rb_off": f'<circle cx="9" cy="9" r="7.5" fill="{c['panel2']}" stroke="{c['line2']}" stroke-width="1.5"/>',
         "rb_off_hover": f'<circle cx="9" cy="9" r="7.5" fill="{c['panel3']}" stroke="{c['accent']}" stroke-width="1.5"/>',
-        "rb_on": f'{g}<circle cx="9" cy="9" r="8" fill="url(#g)"/><circle cx="9" cy="9" r="3.2" fill="#fff"/>',
+        "rb_on": f'{g}<circle cx="9" cy="9" r="8" fill="url(#g)"/><circle cx="9" cy="9" r="3.2" fill="{c['on_accent']}"/>',
         "rb_dis": f'<circle cx="9" cy="9" r="7.5" fill="{c['panel']}" stroke="{c['line']}" stroke-width="1.5"/>',
     }
     out = {}
-    tag = "light" if c is LIGHT else "dark"
+    tag = next(k for k, v in THEMES.items() if v is c)
     for k, body in svgs.items():
         f = d / f"{tag}_{k}.svg"
         txt = f'<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18">{body}</svg>'
@@ -187,6 +197,49 @@ def stylesheet(name: str = "dark") -> str:
     QMessageBox QLabel {{ background: transparent; }}
     #Toast {{ background: {c['panel3']}; border: 1px solid {c['accent']}; border-left: 4px solid {c['accent2']}; border-radius: 10px;
         padding: 10px 16px; font-weight: 600; }}
+    """ + (_terminal_extra(c) if c is TERMINAL else "")
+
+
+def _terminal_extra(c: dict) -> str:
+    """Black/green terminal look: monospace chrome, square-ish corners, green glow lines, no colour fills."""
+    return f"""
+    QWidget {{ font-family: {MONO}; font-size: 12px; }}
+    #SidebarBox {{ background: {c['panel']}; border-right: 1px solid {c['line2']}; }}
+    #SidebarBox QLabel#Brand {{ background: {c['bg']}; color: {c['accent']}; font-size: 14px; font-weight: 700; letter-spacing: 0px;
+        border-bottom: 1px solid {c['line2']}; padding: 14px 14px; }}
+    QListWidget#Sidebar::item {{ border-radius: 3px; padding: 6px 10px; }}
+    QListWidget#Sidebar::item:selected {{ background: {c['sel']}; color: {c['accent']}; border-left: 3px solid {c['accent']}; }}
+    #TopBar {{ background: {c['panel']}; border-bottom: 1px solid {c['line']}; }}
+    #PageTitle {{ font-size: 17px; font-weight: 700; color: {c['fg']}; }}
+    #Card {{ background: {c['panel']}; border: 1px solid {c['line2']}; border-top: 1px solid {c['accent']}; border-radius: 4px; }}
+    #Card:hover {{ border-color: {c['accent']}; }}
+    #CardValue {{ color: {c['accent']}; font-size: 26px; }}
+    QGroupBox {{ border-radius: 4px; border-color: {c['line2']}; }}
+    QGroupBox::title {{ border-radius: 2px; border-color: {c['line2']}; color: {c['accent']}; }}
+    QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QComboBox, QDateTimeEdit, QDoubleSpinBox, QKeySequenceEdit {{
+        background: {c['bg']}; border-radius: 3px; border-color: {c['line2']}; }}
+    QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
+        background: {c['bg']}; border: 1px solid {c['accent']}; }}
+    QPushButton {{ background: {c['panel2']}; border-radius: 3px; border-color: {c['line2']}; color: {c['fg']}; }}
+    QPushButton:hover {{ border-color: {c['accent']}; color: {c['accent']}; background: {c['sel']}; }}
+    QPushButton#Primary {{ background: {c['accent']}; color: {c['on_accent']}; border: 1px solid {c['accent']}; }}
+    QPushButton#Primary:hover {{ background: #5bf08e; border-color: #5bf08e; color: {c['on_accent']}; }}
+    QTableView, QTreeView, QListView, QTreeWidget, QListWidget, QTableWidget {{ border-radius: 3px; background: {c['bg']};
+        alternate-background-color: {c['panel']}; border-color: {c['line2']}; }}
+    QTableView::item:selected, QTreeView::item:selected, QListView::item:selected {{ background: {c['sel']}; color: {c['accent']}; }}
+    QHeaderView::section {{ background: {c['panel2']}; color: {c['accent']}; border-bottom: 1px solid {c['accent']}; font-weight: 600; }}
+    QTabWidget::pane {{ border-radius: 3px; border-color: {c['line2']}; background: {c['bg']}; }}
+    QTabBar::tab {{ border-radius: 0; }}
+    QTabBar::tab:selected {{ color: {c['accent']}; background: {c['panel2']}; border-bottom: 2px solid {c['accent']}; }}
+    QProgressBar {{ border-radius: 2px; background: {c['bg']}; border-color: {c['line2']}; }}
+    QProgressBar::chunk {{ background: {c['accent']}; border-radius: 1px; }}
+    QMenu {{ border-radius: 3px; border-color: {c['accent']}; background: {c['panel']}; }}
+    QMenu::item {{ border-radius: 2px; }}
+    QMenu::item:selected {{ background: {c['sel']}; color: {c['accent']}; }}
+    QToolTip {{ border-radius: 2px; background: {c['panel']}; }}
+    QScrollBar::handle:vertical, QScrollBar::handle:horizontal {{ border-radius: 2px; }}
+    QStatusBar {{ background: {c['panel']}; color: {c['accent']}; border-top: 1px solid {c['line2']}; }}
+    #Toast {{ border-radius: 3px; background: {c['panel']}; border: 1px solid {c['accent']}; border-left: 3px solid {c['accent']}; }}
     """
 
 
@@ -198,7 +251,7 @@ def palette(name: str = "dark") -> QPalette:
                       (QPalette.ToolTipBase, "panel3"), (QPalette.ToolTipText, "fg"), (QPalette.PlaceholderText, "muted"),
                       (QPalette.Link, "accent"), (QPalette.Mid, "line"), (QPalette.Midlight, "line2")):
         p.setColor(role, QColor(c[key]))
-    p.setColor(QPalette.HighlightedText, QColor("#ffffff"))
+    p.setColor(QPalette.HighlightedText, QColor(c["on_accent"]))
     for role in (QPalette.Text, QPalette.WindowText, QPalette.ButtonText):
         p.setColor(QPalette.Disabled, role, QColor(c["muted"]))
     return p

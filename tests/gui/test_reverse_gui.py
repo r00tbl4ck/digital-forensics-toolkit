@@ -282,3 +282,37 @@ def test_disassembler_patch_and_save_copy(gui, behaviour_exe, tmp_path, monkeypa
     wait()
     assert d.patch_table.model.rowCount() == 0
     assert errors == []
+
+
+def test_pages_detach_into_windows_and_dock_back(gui):
+    from PySide6.QtCore import QPoint
+    w, pump, wait, errors = gui
+    w.go("Memory editor")
+    page = w.pages["Memory editor"]
+    assert page.window() is w
+    w.detach("Memory editor", QPoint(100, 100))           # the drag-out path passes the drop position
+    pump(0.2)
+    win = w.detached["Memory editor"]
+    assert page.window() is win and win.isVisible() and win.windowTitle().startswith("Memory editor")
+    assert w.stack.currentWidget() is w.placeholders["Memory editor"]
+    # the main window keeps working on another page meanwhile
+    w.go("Disassembler")
+    assert w.stack.currentWidget() is w.wrappers["Disassembler"]
+    page.notify("hello")                                   # toasts show on the page's own window
+    pump(0.1)
+    from dft.gui.widgets import Toast
+    assert win.findChildren(Toast)
+    # a second detached page at the same time
+    w.detach("Hex viewer")
+    assert set(w.detached) == {"Memory editor", "Hex viewer"}
+    # selecting a detached page in the sidebar raises its window instead of showing it twice
+    w.go("Memory editor")
+    assert w.stack.currentWidget() is w.placeholders["Memory editor"]
+    # closing the window puts the page back
+    win.close()
+    pump(0.2)
+    assert "Memory editor" not in w.detached and page.window() is w
+    assert w.stack.currentWidget() is w.wrappers["Memory editor"]
+    w.dock("Hex viewer")
+    assert not w.detached and w.pages["Hex viewer"].window() is w
+    assert errors == []

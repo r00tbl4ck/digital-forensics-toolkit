@@ -313,7 +313,7 @@ class MemoryViewer(QDialog):
         self.asm.setLineWrapMode(QPlainTextEdit.NoWrap)
         self.asm.setContextMenuPolicy(Qt.CustomContextMenu)
         self.asm.customContextMenuRequested.connect(self._asm_menu)
-        AsmHighlighter(self.asm.document(), page.state.settings().get("theme", "dark"))
+        AsmHighlighter(self.asm.document(), page.state.settings().get("theme", "terminal"))
         split.addWidget(self.asm)
         self.hex = QTableWidget(16, 17)
         self.hex.setFont(mono())
@@ -1970,7 +1970,7 @@ class MemoryEditorWorkspace(Workspace):
             s.deleteLater()
         self.shortcuts = []
         for e, h in self._all_hotkeys():
-            s = QShortcut(QKeySequence(h.keys), self.window())
+            s = QShortcut(QKeySequence(h.keys), self.main)          # survives moving the page between windows
             s.setContext(Qt.ApplicationShortcut)
             s.activated.connect(lambda eid=e.id, hid=h.id: self._run_hotkey(eid, hid))
             self.shortcuts.append(s)

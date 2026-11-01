@@ -57,6 +57,17 @@ dft report CASE-... --format pdf --out report.pdf
 dft quick re.static ./sample.exe          # ad-hoc: nothing is stored
 ```
 
+## Working with the window
+
+- **Themes:** *terminal* (black and green, default), *dark* and *light* — Settings → Theme, then restart.
+- **Any size:** pages scroll when the window is smaller than they need, button rows wrap, and the sidebar
+  collapses to icons (☰ button, or automatically below 900 px).
+- **Pages in their own windows:** drag a page from the sidebar out of the window, use the ⧉ button in the top bar
+  (Ctrl+Shift+N), or right-click a sidebar entry → *Open in a new window*. Move that window to another screen and keep
+  working in the main window. Close it (or use its dock button, or drag the page onto the main window) to put it back.
+  Several pages can be out at once; each page exists once, so it is moved, not copied. On Wayland the desktop decides
+  where a new window appears; drag it to the screen you want.
+
 ## Reverse engineering in the GUI
 
 These pages are in the **REVERSE ENGINEERING** section of the sidebar.

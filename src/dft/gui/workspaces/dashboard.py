@@ -79,7 +79,7 @@ class Dashboard(Workspace):
             w = self.charts.takeAt(0).widget()
             if w:
                 w.deleteLater()
-        theme = self.state.settings().get("theme", "dark")
+        theme = self.state.settings().get("theme", "terminal")
         case = self.state.case()
         db = self.state.db
         if not case:
