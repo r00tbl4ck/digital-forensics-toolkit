@@ -28,6 +28,12 @@ DEFAULT_SETTINGS = {
     "ti_abuseipdb_api_key": "",
     "ti_otx_api_key": "",
     "theme": "terminal",
+    "ui_accent": "theme default",
+    "ui_size": "normal",
+    "ui_density": "comfortable",
+    "ui_font": "theme default",
+    "ui_corners": "theme default",
+    "ui_cursor_blink": True,
     # reverse engineering / dynamic analysis
     "ghidra_install_dir": "",
     "vm_libvirt_uri": "qemu:///system",

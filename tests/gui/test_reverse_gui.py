@@ -316,3 +316,26 @@ def test_pages_detach_into_windows_and_dock_back(gui):
     w.dock("Hex viewer")
     assert not w.detached and w.pages["Hex viewer"].window() is w
     assert errors == []
+
+
+def test_appearance_settings_apply_live(gui):
+    from PySide6.QtWidgets import QApplication
+    from dft.gui.theme import ACCENTS
+    w, pump, wait, errors = gui
+    w.go("Settings")
+    box = w.pages["Settings"].appearance
+    amber = next(b for b in box.swatches.buttons() if b.property("accent") == "amber")
+    amber.click()
+    box.density.setCurrentText("compact")
+    box.size.setCurrentText("large")
+    pump(0.1)
+    s = w.state.settings()
+    assert s["ui_accent"] == "amber" and s["ui_density"] == "compact" and s["ui_size"] == "large"
+    qss = QApplication.instance().styleSheet()
+    assert ACCENTS["amber"][0] in qss and "font-size: 15px" in qss and w.colors["accent"] == ACCENTS["amber"][0]
+    box.theme.setCurrentText("light")
+    pump(0.1)
+    assert w.colors["name"] == "light" and not w.terminal
+    box.reset()
+    assert w.state.settings()["theme"] == "terminal" and w.state.settings()["ui_accent"] == "theme default"
+    assert errors == []

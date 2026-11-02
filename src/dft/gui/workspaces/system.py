@@ -232,6 +232,99 @@ class PluginsWorkspace(Workspace):
             QMessageBox.information(self, "Plugin development", "See docs/PLUGIN_DEVELOPMENT.md in the DFT repository.")
 
 
+class AppearanceBox(QGroupBox):
+    """Theme, accent colour, text size, density, font and corners - applied immediately."""
+
+    def __init__(self, page):
+        super().__init__("Appearance (applies immediately)")
+        from PySide6.QtWidgets import QButtonGroup
+        from dft.gui.theme import ACCENTS, CORNERS, DENSITIES, FONTS, SIZES, THEMES, colors
+        self.page = page
+        f = QFormLayout(self)
+        self.theme = QComboBox()
+        self.theme.addItems(list(THEMES))
+        self.theme.setToolTip("terminal: graphite with a small accent · dark: blue/violet · light")
+        f.addRow("Theme", self.theme)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.swatches = QButtonGroup(self)
+        self.swatches.setExclusive(True)
+        for name, pair in ACCENTS.items():
+            b = QPushButton()
+            b.setObjectName("Swatch")
+            b.setCheckable(True)
+            b.setProperty("accent", name)
+            b.setToolTip(name)
+            if pair:
+                b.setStyleSheet(f"QPushButton#Swatch {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {pair[0]}, "
+                                f"stop:1 {pair[1]}); }}")
+            else:
+                b.setText("auto")
+                b.setStyleSheet("QPushButton#Swatch { min-width: 44px; max-width: 44px; border-radius: 11px; font-size: 10px; }")
+            self.swatches.addButton(b)
+            row.addWidget(b)
+        row.addStretch()
+        f.addRow("Accent colour", row)
+        self.size = QComboBox()
+        self.size.addItems(list(SIZES))
+        f.addRow("Text size", self.size)
+        self.density = QComboBox()
+        self.density.addItems(list(DENSITIES))
+        self.density.setToolTip("compact fits more rows and buttons on screen; spacious is easier to click")
+        f.addRow("Density", self.density)
+        self.font = QComboBox()
+        self.font.addItems(["theme default", *FONTS])
+        f.addRow("Font", self.font)
+        self.corners = QComboBox()
+        self.corners.addItems(["theme default", *CORNERS])
+        f.addRow("Corners", self.corners)
+        self.blink = QCheckBox("Blinking cursor in the logo (terminal theme)")
+        f.addRow("", self.blink)
+        reset = QPushButton("Reset appearance")
+        reset.clicked.connect(self.reset)
+        note = QLabel("Charts and code colours on pages that are already open update when they next refresh.")
+        note.setObjectName("Muted")
+        note.setWordWrap(True)
+        f.addRow(reset, note)
+        self._loading = False
+        for w in (self.theme, self.size, self.density, self.font, self.corners):
+            w.currentTextChanged.connect(self.changed)
+        self.blink.toggled.connect(self.changed)
+        self.swatches.buttonClicked.connect(self.changed)
+
+    def load(self, settings):
+        self._loading = True
+        self.theme.setCurrentText(settings.get("theme") or "terminal")
+        acc = settings.get("ui_accent") or "theme default"
+        for b in self.swatches.buttons():
+            b.setChecked(b.property("accent") == acc)
+        self.size.setCurrentText(settings.get("ui_size") or "normal")
+        self.density.setCurrentText(settings.get("ui_density") or "comfortable")
+        self.font.setCurrentText(settings.get("ui_font") or "theme default")
+        self.corners.setCurrentText(settings.get("ui_corners") or "theme default")
+        self.blink.setChecked(bool(settings.get("ui_cursor_blink", True)))
+        self._loading = False
+
+    def values(self) -> dict:
+        b = self.swatches.checkedButton()
+        return {"theme": self.theme.currentText(), "ui_accent": b.property("accent") if b else "theme default",
+                "ui_size": self.size.currentText(), "ui_density": self.density.currentText(), "ui_font": self.font.currentText(),
+                "ui_corners": self.corners.currentText(), "ui_cursor_blink": self.blink.isChecked()}
+
+    def changed(self, *_):
+        if self._loading:
+            return
+        db = self.page.state.db
+        for k, v in self.values().items():
+            db.set_setting(k, v)
+        self.page.main.apply_appearance()
+
+    def reset(self):
+        from dft.gui.theme import DEFAULT_PREFS
+        self.load(DEFAULT_PREFS)
+        self.changed()
+
+
 class SettingsWorkspace(Workspace):
     title = "Settings"
     subtitle = "Investigator details, evidence handling, sandbox limits, rule folders and optional integrations"
@@ -239,7 +332,7 @@ class SettingsWorkspace(Workspace):
 
     FIELDS = [
         ("Investigator", [("investigator_name", "Investigator name", "str"), ("investigator_org", "Organization", "str"),
-                          ("default_timezone", "Default display timezone", "str"), ("theme", "Theme (restart to apply)", ["terminal", "dark", "light"])]),
+                          ("default_timezone", "Default display timezone", "str")]),
         ("Evidence handling", [("copy_threshold_bytes", "Copy files up to (MiB); larger files are referenced read-only in place", "mib")]),
         ("Parser sandbox", [("sandbox_parsers", "Run parsers in sandbox process", "bool"), ("sandbox_memory_limit_mb", "Memory limit (MB)", "int"),
                             ("sandbox_cpu_seconds", "CPU time limit (s)", "int"), ("max_table_rows", "Max rows per result table", "int")]),
@@ -265,6 +358,8 @@ class SettingsWorkspace(Workspace):
         inner = QWidget()
         il = QVBoxLayout(inner)
         self.w = {}
+        self.appearance = AppearanceBox(self)
+        il.addWidget(self.appearance)
         for group, fields in self.FIELDS:
             g = QGroupBox(group)
             f = QFormLayout(g)
@@ -312,6 +407,7 @@ class SettingsWorkspace(Workspace):
 
     def refresh(self):
         s = self.state.settings()
+        self.appearance.load(s)
         for k, (typ, w) in self.w.items():
             v = s.get(k)
             if typ == "bool":

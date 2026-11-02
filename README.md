@@ -59,7 +59,10 @@ dft quick re.static ./sample.exe          # ad-hoc: nothing is stored
 
 ## Working with the window
 
-- **Themes:** *terminal* (black and green, default), *dark* and *light* — Settings → Theme, then restart.
+- **Appearance** (Settings → Appearance, applies immediately): theme (*terminal* graphite with a small accent — default,
+  *dark*, *light*), accent colour (green, cyan, blue, violet, pink, red, amber, white), text size, density (compact /
+  comfortable / spacious), font (monospace everywhere, monospace for data only, system font), corner style and the
+  blinking logo cursor.
 - **Any size:** pages scroll when the window is smaller than they need, button rows wrap, and the sidebar
   collapses to icons (☰ button, or automatically below 900 px).
 - **Pages in their own windows:** drag a page from the sidebar out of the window, use the ⧉ button in the top bar

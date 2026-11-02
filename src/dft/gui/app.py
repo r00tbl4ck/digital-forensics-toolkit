@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QHBoxLayout, QLa
 
 import dft
 from dft.gui.icons import icon, pixmap
-from dft.gui.theme import colors, is_terminal, palette, stylesheet
+from dft.gui.theme import colors, configure, is_terminal, palette, stylesheet
 from dft.gui.widgets import Toast, error
 from dft.gui.workers import Task
 
@@ -185,9 +185,9 @@ class MainWindow(_PageDropTarget, QMainWindow):
         self.setWindowTitle(f"Digital Forensics Toolkit {dft.__version__}")
         self.resize(1500, 920)
         self.setAcceptDrops(True)
-        theme = state.settings().get("theme", "terminal")
-        self.colors = colors(theme)
-        self.terminal = is_terminal(theme)
+        configure(state.settings())
+        self.colors = colors()
+        self.terminal = is_terminal()
         self._caret = True
         self._user_collapsed = False
         self._auto_collapsed = False
@@ -296,10 +296,9 @@ class MainWindow(_PageDropTarget, QMainWindow):
         ml.addWidget(self.stack, 1)
         root.addWidget(main, 1)
         self._set_sidebar(False)
-        if self.terminal:
-            self._blink_timer = QTimer(self)
-            self._blink_timer.timeout.connect(self._blink)
-            self._blink_timer.start(600)
+        self._blink_timer = QTimer(self)
+        self._blink_timer.timeout.connect(self._blink)
+        self._update_blink()
         self.setCentralWidget(central)
         # status bar
         self.task_label = QLabel("Ready")
@@ -387,6 +386,38 @@ class MainWindow(_PageDropTarget, QMainWindow):
         caret = "_" if self._caret else "&nbsp;"
         body = ">" if self.sidebar_collapsed else "&gt; dft-workstation"
         self.brand.setText(f"{body.replace('>', '&gt;')}<span>{caret}</span>")
+
+    def _update_blink(self):
+        from dft.gui.theme import prefs
+        if self.terminal and prefs().get("ui_cursor_blink", True):
+            self._blink_timer.start(600)
+        else:
+            self._blink_timer.stop()
+            self._caret = True
+            self._brand_text()
+
+    def apply_appearance(self):
+        """Re-read theme / appearance settings and restyle everything without a restart."""
+        configure(self.state.settings())
+        app = QApplication.instance()
+        app.setPalette(palette())
+        app.setStyleSheet(stylesheet())
+        self.colors = colors()
+        self.terminal = is_terminal()
+        for i in range(self.nav.count()):
+            it = self.nav.item(i)
+            name = it.data(Qt.UserRole)
+            if name:
+                it.setIcon(icon(name, self.colors["muted"], self.colors["fg"]))
+            else:
+                it.setForeground(QColor(self.colors["accent"]))
+        self.menu_btn.setIcon(icon("menu", self.colors["fg"]))
+        self.pop_btn.setIcon(icon("popout", self.colors["fg"]))
+        self._update_blink()
+        self._brand_text()
+        cur = self.nav.currentItem()
+        if cur is not None:
+            self._nav_changed(cur, None)
 
     def _blink(self):
         self._caret = not self._caret
@@ -624,10 +655,10 @@ def main(argv=None) -> int:
     app = QApplication.instance() or QApplication(argv if argv is not None else sys.argv)
     from dft.gui.state import AppState
     state = AppState()
-    theme = state.settings().get("theme", "terminal")
+    configure(state.settings())
     app.setStyle("Fusion")
-    app.setPalette(palette(theme))
-    app.setStyleSheet(stylesheet(theme))
+    app.setPalette(palette())
+    app.setStyleSheet(stylesheet())
     from dft.core.config import package_data_dir
     icon = package_data_dir() / "logo.svg"
     if icon.exists():
